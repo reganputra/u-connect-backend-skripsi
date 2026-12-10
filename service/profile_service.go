@@ -248,14 +248,12 @@ func (s *profileService) UpdateProfile(userID uint, req ProfileRequest) (*models
 		return s.CreateProfile(userID, req)
 	}
 
+	if err := validateJobStatus(req); err != nil {
+		return nil, err
+	}
+
 	if req.Bio != nil {
 		profile.Bio = req.Bio
-	}
-	// Update name in users table if provided
-	if req.Name != nil && *req.Name != "" {
-		if err := s.userRepo.UpdateUserName(userID, *req.Name); err != nil {
-			return nil, errors.New("gagal memperbarui nama")
-		}
 	}
 	if req.Location != nil {
 		profile.Location = req.Location
@@ -327,12 +325,9 @@ func (s *profileService) UpdateProfile(userID uint, req ProfileRequest) (*models
 		profile.StatusDescription = req.StatusDescription
 	}
 
-	if err := validateJobStatus(req); err != nil {
-		return nil, err
-	}
 	nullFieldsByStatus(profile)
 
-	if err := s.profileRepo.UpdateProfile(profile); err != nil {
+	if err := s.profileRepo.UpdateProfileWithUserName(profile, req.Name); err != nil {
 		return nil, errors.New("gagal memperbarui profil")
 	}
 	return profile, nil

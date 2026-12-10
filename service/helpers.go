@@ -53,3 +53,26 @@ func IsOwnerOrAdmin(userRepo repository.UserRepository, userID, ownerID uint) bo
 	}
 	return false
 }
+
+// replacedAssetURLs returns URLs from oldURLs that are no longer referenced in newURLs.
+func replacedAssetURLs(oldURLs, newURLs []string) []string {
+	if len(oldURLs) == 0 {
+		return nil
+	}
+	keep := make(map[string]struct{}, len(newURLs))
+	for _, u := range newURLs {
+		if u != "" {
+			keep[u] = struct{}{}
+		}
+	}
+	var removed []string
+	for _, u := range oldURLs {
+		if u == "" {
+			continue
+		}
+		if _, stillUsed := keep[u]; !stillUsed {
+			removed = append(removed, u)
+		}
+	}
+	return removed
+}

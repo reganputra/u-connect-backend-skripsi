@@ -4,6 +4,7 @@ import (
 	"github.com/reganputra/skripsi-backend/constant"
 	"github.com/reganputra/skripsi-backend/models"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 type DirectorySummary struct {
@@ -27,6 +28,7 @@ type ProfileRepository interface {
 	EnsureProfileExists(userID uint) error
 	BackfillMissingPartnerProfiles() error
 	UpdateProfile(profile *models.UserProfile) error
+	UpdateProfileWithUserName(profile *models.UserProfile, userName *string) error
 	DeleteProfileByUserID(userID uint) error
 	AddExperience(exp *models.UserExperience) error
 	FindExperienceByID(id uint) (*models.UserExperience, error)
@@ -97,7 +99,21 @@ func (r *profileRepository) BackfillMissingPartnerProfiles() error {
 }
 
 func (r *profileRepository) UpdateProfile(profile *models.UserProfile) error {
-	return r.db.Save(profile).Error
+	return r.db.Omit(clause.Associations).Save(profile).Error
+}
+
+// UpdateProfileWithUserName atomically updates users.name (when provided) and
+// saves the user profile in a single transaction (C-3).
+func (r *profileRepository) UpdateProfileWithUserName(profile *models.UserProfile, userName *string) error {
+	return r.db.Transaction(func(tx *gorm.DB) error {
+		if userName != nil && *userName != "" {
+			if err := tx.Model(&models.User{}).Where("id = ?", profile.UserID).Update("name", *userName).Error; err != nil {
+				return err
+			}
+			profile.User.Name = *userName
+		}
+		return tx.Omit(clause.Associations).Save(profile).Error
+	})
 }
 
 func (r *profileRepository) DeleteProfileByUserID(userID uint) error {

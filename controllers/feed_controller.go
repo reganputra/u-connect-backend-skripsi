@@ -23,6 +23,12 @@ func (ctrl *FeedController) CreatePost(c *fiber.Ctx) error {
 		return utils.ErrorResponse(c, fiber.StatusUnauthorized, err.Error())
 	}
 
+	title := c.FormValue("title")
+	content := c.FormValue("content")
+	if title == "" || content == "" {
+		return utils.ErrorResponse(c, fiber.StatusBadRequest, "judul dan konten wajib diisi")
+	}
+
 	imageURLs, err := uploadFilesIfPresent(c, "images", "alumni-platform/feed")
 	if err != nil {
 		return utils.ErrorResponse(c, fiber.StatusInternalServerError, err.Error())
@@ -41,13 +47,14 @@ func (ctrl *FeedController) CreatePost(c *fiber.Ctx) error {
 
 	req := service.PostRequest{
 		Category:  parseOptionalString(c.FormValue("category")),
-		Title:     c.FormValue("title"),
-		Content:   c.FormValue("content"),
+		Title:     title,
+		Content:   content,
 		ImageURLs: imageURLs,
 	}
 
 	post, err := ctrl.feedSvc.CreatePost(userID, req)
 	if err != nil {
+		cleanupUploadedAssets(imageURLs...)
 		return utils.ErrorResponse(c, fiber.StatusBadRequest, err.Error())
 	}
 	return utils.SuccessResponse(c, fiber.StatusCreated, post)
@@ -112,6 +119,7 @@ func (ctrl *FeedController) UpdatePost(c *fiber.Ctx) error {
 
 	post, err := ctrl.feedSvc.UpdatePost(userID, postID, req)
 	if err != nil {
+		cleanupUploadedAssets(imageURLs...)
 		if err.Error() == "akses ditolak" {
 			return utils.ErrorResponse(c, fiber.StatusForbidden, err.Error())
 		}

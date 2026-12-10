@@ -77,14 +77,11 @@ func (s *companyService) CreateOrJoinCompanyProfile(userID uint, req CompanyProf
 	}
 
 	existing, err := s.companyRepo.FindCompanyProfileByName(companyName)
+	needUserCompanyUpdate := user.CompanyName == nil || strings.TrimSpace(*user.CompanyName) == ""
+	ensureProfile := s.profileRepo != nil
 	if err == nil && existing != nil {
-		if user.CompanyName == nil || strings.TrimSpace(*user.CompanyName) == "" {
-			if err := s.userRepo.UpdateUserCompanyName(userID, companyName); err != nil {
-				return nil, false, errors.New("gagal menyimpan nama perusahaan pada akun")
-			}
-		}
-		if err := s.ensureDirectoryProfile(userID); err != nil {
-			return nil, false, err
+		if err := s.companyRepo.LinkUserToCompany(userID, companyName, needUserCompanyUpdate, ensureProfile); err != nil {
+			return nil, false, errors.New("gagal menyimpan afiliasi perusahaan pada akun")
 		}
 		return existing, false, nil
 	}
@@ -98,16 +95,8 @@ func (s *companyService) CreateOrJoinCompanyProfile(userID uint, req CompanyProf
 		WebsiteURL:   req.WebsiteURL,
 	}
 
-	if err := s.companyRepo.CreateCompanyProfile(profile); err != nil {
+	if err := s.companyRepo.CreateCompanyAndLinkUser(profile, userID, companyName, needUserCompanyUpdate, ensureProfile); err != nil {
 		return nil, false, errors.New("gagal membuat profil perusahaan")
-	}
-	if user.CompanyName == nil || strings.TrimSpace(*user.CompanyName) == "" {
-		if err := s.userRepo.UpdateUserCompanyName(userID, companyName); err != nil {
-			return nil, false, errors.New("gagal menyimpan nama perusahaan pada akun")
-		}
-	}
-	if err := s.ensureDirectoryProfile(userID); err != nil {
-		return nil, false, err
 	}
 	return profile, true, nil
 }
@@ -194,25 +183,17 @@ func (s *companyService) ChangeCompanyAffiliation(userID uint, companyName strin
 		return profile, false, nil
 	}
 
+	ensureProfile := s.profileRepo != nil
 	if existing, err := s.companyRepo.FindCompanyProfileByName(newName); err == nil && existing != nil {
-		if err := s.userRepo.UpdateUserCompanyName(userID, newName); err != nil {
+		if err := s.companyRepo.LinkUserToCompany(userID, newName, true, ensureProfile); err != nil {
 			return nil, false, errors.New("gagal memperbarui afiliasi perusahaan")
-		}
-		if err := s.ensureDirectoryProfile(userID); err != nil {
-			return nil, false, err
 		}
 		return existing, true, nil
 	}
 
 	profile := &models.CompanyProfile{CompanyName: newName}
-	if err := s.companyRepo.CreateCompanyProfile(profile); err != nil {
+	if err := s.companyRepo.CreateCompanyAndLinkUser(profile, userID, newName, true, ensureProfile); err != nil {
 		return nil, false, errors.New("gagal membuat profil perusahaan")
-	}
-	if err := s.userRepo.UpdateUserCompanyName(userID, newName); err != nil {
-		return nil, false, errors.New("gagal memperbarui afiliasi perusahaan")
-	}
-	if err := s.ensureDirectoryProfile(userID); err != nil {
-		return nil, false, err
 	}
 
 	return profile, false, nil

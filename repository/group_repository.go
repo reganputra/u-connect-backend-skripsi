@@ -119,6 +119,9 @@ func (r *groupRepository) DeleteGroup(id uint) error {
 		if err := tx.Where("article_id IN (SELECT id FROM group_articles WHERE group_id = ?)", id).Delete(&models.GroupComment{}).Error; err != nil {
 			return err
 		}
+		if err := tx.Where("article_id IN (SELECT id FROM group_articles WHERE group_id = ?)", id).Delete(&models.GroupArticleImage{}).Error; err != nil {
+			return err
+		}
 		if err := tx.Where("group_id = ?", id).Delete(&models.GroupArticle{}).Error; err != nil {
 			return err
 		}

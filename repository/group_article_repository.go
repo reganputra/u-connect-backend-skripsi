@@ -3,6 +3,7 @@ package repository
 import (
 	"github.com/reganputra/skripsi-backend/models"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 type GroupArticleRepository interface {
@@ -140,36 +141,50 @@ func (r *groupArticleRepository) CreateArticleImage(img *models.GroupArticleImag
 
 func (r *groupArticleRepository) CreateArticleWithImages(article *models.GroupArticle, imageURLs []string) error {
 	return r.db.Transaction(func(tx *gorm.DB) error {
-		if err := tx.Create(article).Error; err != nil {
+		if err := tx.Omit(clause.Associations).Create(article).Error; err != nil {
 			return err
 		}
+		createdImages := make([]models.GroupArticleImage, 0, len(imageURLs))
 		for _, u := range imageURLs {
 			if u == "" {
 				continue
 			}
-			if err := tx.Create(&models.GroupArticleImage{ArticleID: article.ID, ImageURL: u}).Error; err != nil {
+			img := models.GroupArticleImage{ArticleID: article.ID, ImageURL: u}
+			if err := tx.Create(&img).Error; err != nil {
 				return err
 			}
+			createdImages = append(createdImages, img)
 		}
+		article.Medias = createdImages
 		return nil
 	})
 }
 
 func (r *groupArticleRepository) UpdateArticleWithImages(article *models.GroupArticle, imageURLs []string) error {
 	return r.db.Transaction(func(tx *gorm.DB) error {
+		var newImages []models.GroupArticleImage
 		if len(imageURLs) > 0 {
 			if err := tx.Where("article_id = ?", article.ID).Delete(&models.GroupArticleImage{}).Error; err != nil {
 				return err
 			}
+			newImages = make([]models.GroupArticleImage, 0, len(imageURLs))
 			for _, u := range imageURLs {
 				if u == "" {
 					continue
 				}
-				if err := tx.Create(&models.GroupArticleImage{ArticleID: article.ID, ImageURL: u}).Error; err != nil {
+				img := models.GroupArticleImage{ArticleID: article.ID, ImageURL: u}
+				if err := tx.Create(&img).Error; err != nil {
 					return err
 				}
+				newImages = append(newImages, img)
 			}
 		}
-		return tx.Save(article).Error
+		if err := tx.Omit(clause.Associations).Save(article).Error; err != nil {
+			return err
+		}
+		if len(imageURLs) > 0 {
+			article.Medias = newImages
+		}
+		return nil
 	})
 }

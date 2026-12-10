@@ -24,19 +24,25 @@ func (ctrl *GroupController) CreateGroup(c *fiber.Ctx) error {
 	if err != nil {
 		return utils.ErrorResponse(c, fiber.StatusUnauthorized, err.Error())
 	}
+	category := c.FormValue("category")
+	title := c.FormValue("title")
+	if category == "" || title == "" {
+		return utils.ErrorResponse(c, fiber.StatusBadRequest, "kategori dan judul wajib diisi")
+	}
 	bannerURL, err := uploadFileIfPresent(c, "banner", "alumni-platform/groups/banners")
 	if err != nil {
 		return utils.ErrorResponse(c, fiber.StatusInternalServerError, err.Error())
 	}
 	req := service.GroupRequest{
-		Category:    c.FormValue("category"),
-		Title:       c.FormValue("title"),
+		Category:    category,
+		Title:       title,
 		Description: parseOptionalString(c.FormValue("description")),
 		Rules:       parseOptionalString(c.FormValue("rules")),
 		BannerURL:   parseOptionalString(bannerURL),
 	}
 	group, err := ctrl.groupSvc.CreateGroup(userID, req)
 	if err != nil {
+		cleanupUploadedAssets(bannerURL)
 		return utils.ErrorResponse(c, fiber.StatusBadRequest, err.Error())
 	}
 	return utils.SuccessResponse(c, fiber.StatusCreated, group)
@@ -103,6 +109,7 @@ func (ctrl *GroupController) UpdateGroup(c *fiber.Ctx) error {
 	}
 	group, err := ctrl.groupSvc.UpdateGroup(userID, groupID, req)
 	if err != nil {
+		cleanupUploadedAssets(bannerURL)
 		if err.Error() == "akses ditolak: hanya pemilik grup" {
 			return utils.ErrorResponse(c, fiber.StatusForbidden, err.Error())
 		}
@@ -225,6 +232,12 @@ func (ctrl *GroupController) CreateGroupArticle(c *fiber.Ctx) error {
 		return nil
 	}
 
+	title := c.FormValue("title")
+	content := c.FormValue("content")
+	if title == "" || content == "" {
+		return utils.ErrorResponse(c, fiber.StatusBadRequest, "judul dan konten wajib diisi")
+	}
+
 	mediaURLs, err := uploadFilesIfPresent(c, "medias", "alumni-platform/groups/articles")
 	if err != nil {
 		return utils.ErrorResponse(c, fiber.StatusInternalServerError, err.Error())
@@ -242,12 +255,13 @@ func (ctrl *GroupController) CreateGroupArticle(c *fiber.Ctx) error {
 	}
 
 	req := service.GroupArticleRequest{
-		Title:     c.FormValue("title"),
-		Content:   c.FormValue("content"),
+		Title:     title,
+		Content:   content,
 		MediaURLs: mediaURLs,
 	}
 	article, err := ctrl.groupSvc.CreateGroupArticle(userID, groupID, req)
 	if err != nil {
+		cleanupUploadedAssets(mediaURLs...)
 		if err.Error() == "akses ditolak: hanya anggota grup" {
 			return utils.ErrorResponse(c, fiber.StatusForbidden, err.Error())
 		}
@@ -302,6 +316,7 @@ func (ctrl *GroupController) UpdateGroupArticle(c *fiber.Ctx) error {
 	}
 	article, err := ctrl.groupSvc.UpdateGroupArticle(userID, articleID, req)
 	if err != nil {
+		cleanupUploadedAssets(mediaURLs...)
 		if err.Error() == "akses ditolak" {
 			return utils.ErrorResponse(c, fiber.StatusForbidden, err.Error())
 		}
