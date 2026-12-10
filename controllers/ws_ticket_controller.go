@@ -17,7 +17,11 @@ func NewWSTicketController(tickets *ws.TicketStore) *WSTicketController {
 
 // CreateTicket is mounted behind Protected and RequireRole. It never echoes a JWT.
 func (ctrl *WSTicketController) CreateTicket(c *fiber.Ctx) error {
-	raw := strings.TrimPrefix(c.Get("Authorization"), "Bearer ")
+	parts := strings.Fields(c.Get("Authorization"))
+	if len(parts) != 2 || !strings.EqualFold(parts[0], "Bearer") {
+		return c.SendStatus(fiber.StatusUnauthorized)
+	}
+	raw := parts[1]
 	if _, err := utils.ParseJWT(raw); err != nil {
 		return c.SendStatus(fiber.StatusUnauthorized)
 	}

@@ -102,6 +102,7 @@ func persistReminderBatch(ctx context.Context, db *gorm.DB, now time.Time, publi
    FROM event_registrations er
    JOIN events e ON e.id = er.event_id AND e.deleted_at IS NULL
    WHERE er.reminder_sent = false AND er.deleted_at IS NULL
+     AND e.status NOT IN ('cancelled', 'completed')
      AND e.start_time >= ? AND e.start_time < ?
    ORDER BY er.id
    LIMIT ? FOR UPDATE OF er SKIP LOCKED`,

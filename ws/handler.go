@@ -30,8 +30,8 @@ const (
 )
 
 func extractWSToken(c *fiber.Ctx) string {
-	if h := c.Get("Authorization"); strings.HasPrefix(h, "Bearer ") {
-		return strings.TrimPrefix(h, "Bearer ")
+	if fields := strings.Fields(c.Get("Authorization")); len(fields) == 2 && strings.EqualFold(fields[0], "Bearer") {
+		return fields[1]
 	}
 	parts := strings.Split(c.Get("Sec-WebSocket-Protocol"), ",")
 	if len(parts) == 2 && strings.TrimSpace(parts[0]) == "Bearer" {
@@ -67,10 +67,10 @@ func WSAuthMiddleware(users repository.UserRepository, tickets *TicketStore) fib
 			return c.SendStatus(fiber.StatusUnauthorized)
 		}
 		user, err := users.FindUserByID(uint(uid))
-		if err != nil || user == nil || !user.IsActive || version != float64(user.TokenVersion) {
+		if err != nil || user == nil || !user.IsActive || version != float64(user.TokenVersion) || user.Role != claims["role"] {
 			return c.SendStatus(fiber.StatusUnauthorized)
 		}
-		if user.Role != "student" && user.Role != "alumni" {
+		if user.Role != "student" && user.Role != "alumni" && user.Role != "admin" {
 			return c.SendStatus(fiber.StatusForbidden)
 		}
 		c.Locals("ws_user_id", user.ID)
@@ -156,7 +156,7 @@ func WSHandler(hub *Hub, msgSvc service.MessageService, userRepo repository.User
 					raw, _ := c.Locals("ws_token").(string)
 					claims, err := utils.ParseJWT(raw)
 					user, userErr := userRepo.FindUserByID(userID)
-					if err != nil || userErr != nil || user == nil || !user.IsActive || claims["token_version"] != float64(user.TokenVersion) {
+					if err != nil || userErr != nil || user == nil || !user.IsActive || claims["token_version"] != float64(user.TokenVersion) || user.Role != claims["role"] {
 						return
 					}
 					_ = c.SetWriteDeadline(time.Now().Add(writeWait))
@@ -194,7 +194,7 @@ func WSHandler(hub *Hub, msgSvc service.MessageService, userRepo repository.User
 			rawToken, _ := c.Locals("ws_token").(string)
 			claims, authErr := utils.ParseJWT(rawToken)
 			currentUser, userErr := userRepo.FindUserByID(userID)
-			if authErr != nil || userErr != nil || currentUser == nil || !currentUser.IsActive || claims["token_version"] != float64(currentUser.TokenVersion) {
+			if authErr != nil || userErr != nil || currentUser == nil || !currentUser.IsActive || claims["token_version"] != float64(currentUser.TokenVersion) || currentUser.Role != claims["role"] {
 				return
 			}
 			var incoming IncomingMsg
@@ -252,6 +252,8 @@ func WSHandler(hub *Hub, msgSvc service.MessageService, userRepo repository.User
 				)
 			}
 		}
+	}, fws.Config{
+		Subprotocols: []string{"Bearer"},
 	})
 }
 
