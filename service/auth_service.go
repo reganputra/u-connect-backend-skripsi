@@ -347,6 +347,17 @@ func (s *authService) ChangePassword(userID uint, req ChangePasswordRequest) err
 
 const maxResetAttempts = 3
 
+// ResetLockedError indicates the account's password-reset flow is temporarily
+// locked and carries the remaining lockout duration for Retry-After headers.
+type ResetLockedError struct {
+	Message    string
+	RetryAfter time.Duration
+}
+
+func (e *ResetLockedError) Error() string {
+	return e.Message
+}
+
 func (s *authService) ForgotPassword(req ForgotPasswordRequest) error {
 	if req.Email == "" || req.Faculty == "" || req.Major == "" || req.YearEnroll == 0 {
 		return errors.New("email, fakultas, jurusan, dan tahun masuk wajib diisi")
@@ -368,9 +379,23 @@ func (s *authService) ForgotPassword(req ForgotPasswordRequest) error {
 	}
 
 	// C-4: auto-expire lock after ForgotLockTTL
+	lockTTL := time.Duration(constant.ForgotLockTTL) * time.Second
 	if user.ResetAttempts >= maxResetAttempts {
-		if user.ResetLockedAt == nil || time.Since(*user.ResetLockedAt) < time.Duration(constant.ForgotLockTTL)*time.Second {
-			return errors.New("akun terkunci karena terlalu banyak percobaan reset, coba lagi dalam 30 menit atau hubungi admin")
+		if user.ResetLockedAt == nil {
+			return &ResetLockedError{
+				Message:    "akun terkunci karena terlalu banyak percobaan reset, coba lagi dalam 30 menit atau hubungi admin",
+				RetryAfter: lockTTL,
+			}
+		}
+		if elapsed := time.Since(*user.ResetLockedAt); elapsed < lockTTL {
+			remaining := lockTTL - elapsed
+			if remaining < time.Second {
+				remaining = time.Second
+			}
+			return &ResetLockedError{
+				Message:    "akun terkunci karena terlalu banyak percobaan reset, coba lagi dalam 30 menit atau hubungi admin",
+				RetryAfter: remaining,
+			}
 		}
 		// TTL expired — reset attempts and continue
 		if err := s.userRepo.UnlockResetAttempts(user.ID); err != nil {
@@ -406,7 +431,10 @@ func (s *authService) ForgotPassword(req ForgotPasswordRequest) error {
 			if err := s.userRepo.LockResetWithTime(user.ID, now); err != nil {
 				return errors.New("gagal mengunci reset")
 			}
-			return errors.New("data tidak cocok — akun terkunci 30 menit, hubungi admin jika perlu")
+			return &ResetLockedError{
+				Message:    "data tidak cocok — akun terkunci 30 menit, hubungi admin jika perlu",
+				RetryAfter: lockTTL,
+			}
 		}
 		return fmt.Errorf("data yang dimasukkan tidak cocok (%d percobaan tersisa)", remaining)
 	}

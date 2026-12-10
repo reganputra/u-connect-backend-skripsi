@@ -1,9 +1,10 @@
 package controllers
 
 import (
+	"errors"
+	"math"
 	"os"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/gofiber/fiber/v2"
@@ -45,6 +46,18 @@ func (ctrl *AuthController) Register(c *fiber.Ctx) error {
 	})
 }
 
+func setRefreshCookie(c *fiber.Ctx, value string, maxAge int) {
+	c.Cookie(&fiber.Cookie{
+		Name:     "refresh_token",
+		Value:    value,
+		Path:     "/api/auth",
+		MaxAge:   maxAge,
+		HTTPOnly: true,
+		Secure:   os.Getenv("APP_ENV") != "development" || c.Protocol() == "https",
+		SameSite: "Strict",
+	})
+}
+
 func (ctrl *AuthController) Login(c *fiber.Ctx) error {
 	var req service.LoginRequest
 	if err := c.BodyParser(&req); err != nil {
@@ -57,15 +70,7 @@ func (ctrl *AuthController) Login(c *fiber.Ctx) error {
 	}
 
 	if loginRes.RefreshToken != "" {
-		c.Cookie(&fiber.Cookie{
-			Name:     "refresh_token",
-			Value:    loginRes.RefreshToken,
-			Path:     "/",
-			MaxAge:   constant.JWTRefreshExpiry,
-			HTTPOnly: true,
-			Secure:   os.Getenv("APP_ENV") != "development" || c.Protocol() == "https",
-			SameSite: "Strict",
-		})
+		setRefreshCookie(c, loginRes.RefreshToken, constant.JWTRefreshExpiry)
 	}
 
 	c.Set("Cache-Control", "no-store")
@@ -79,15 +84,7 @@ func (ctrl *AuthController) Refresh(c *fiber.Ctx) error {
 		return utils.ErrorResponse(c, fiber.StatusUnauthorized, err.Error())
 	}
 	if loginRes.RefreshToken != "" {
-		c.Cookie(&fiber.Cookie{
-			Name:     "refresh_token",
-			Value:    loginRes.RefreshToken,
-			Path:     "/",
-			MaxAge:   constant.JWTRefreshExpiry,
-			HTTPOnly: true,
-			Secure:   os.Getenv("APP_ENV") != "development" || c.Protocol() == "https",
-			SameSite: "Strict",
-		})
+		setRefreshCookie(c, loginRes.RefreshToken, constant.JWTRefreshExpiry)
 	}
 	c.Set("Cache-Control", "no-store")
 	return utils.SuccessResponse(c, fiber.StatusOK, loginRes)
@@ -101,15 +98,7 @@ func (ctrl *AuthController) Logout(c *fiber.Ctx) error {
 	if err := ctrl.authSvc.Logout(userID); err != nil {
 		return utils.ErrorResponse(c, fiber.StatusBadRequest, err.Error())
 	}
-	c.Cookie(&fiber.Cookie{
-		Name:     "refresh_token",
-		Value:    "",
-		Path:     "/",
-		MaxAge:   -1,
-		HTTPOnly: true,
-		Secure:   os.Getenv("APP_ENV") != "development" || c.Protocol() == "https",
-		SameSite: "Strict",
-	})
+	setRefreshCookie(c, "", -1)
 	return utils.SuccessResponse(c, fiber.StatusOK, fiber.Map{"message": "berhasil logout"})
 }
 
@@ -154,6 +143,8 @@ func (ctrl *AuthController) ChangePassword(c *fiber.Ctx) error {
 		return utils.ErrorResponse(c, fiber.StatusBadRequest, err.Error())
 	}
 
+	// Password change bumps token_version; clear the now-invalid refresh cookie.
+	setRefreshCookie(c, "", -1)
 	return utils.SuccessResponse(c, fiber.StatusOK, fiber.Map{
 		"message": "password berhasil diperbarui",
 	})
@@ -166,13 +157,17 @@ func (ctrl *AuthController) ForgotPassword(c *fiber.Ctx) error {
 	}
 
 	if err := ctrl.authSvc.ForgotPassword(req); err != nil {
-		msg := err.Error()
-		if strings.Contains(msg, "terkunci") {
-			c.Set("Retry-After", strconv.Itoa(constant.ForgotLockTTL))
-			// Also set rate-limit style header for 30m
-			c.Set("X-Retry-After", time.Now().Add(time.Duration(constant.ForgotLockTTL)*time.Second).Format(time.RFC3339))
+		var lockedErr *service.ResetLockedError
+		if errors.As(err, &lockedErr) {
+			retrySeconds := int(math.Ceil(lockedErr.RetryAfter.Seconds()))
+			if retrySeconds < 1 {
+				retrySeconds = 1
+			}
+			c.Set("Retry-After", strconv.Itoa(retrySeconds))
+			c.Set("X-Retry-After", time.Now().Add(time.Duration(retrySeconds)*time.Second).Format(time.RFC3339))
+			return utils.ErrorResponse(c, fiber.StatusTooManyRequests, lockedErr.Error())
 		}
-		return utils.ErrorResponse(c, fiber.StatusBadRequest, msg)
+		return utils.ErrorResponse(c, fiber.StatusBadRequest, err.Error())
 	}
 
 	return utils.SuccessResponse(c, fiber.StatusOK, fiber.Map{
