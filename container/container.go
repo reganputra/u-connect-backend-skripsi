@@ -10,9 +10,10 @@ import (
 
 type AppContainer struct {
 	// Only exposing the repositories/services we need directly outside
-	UserRepo   repository.UserRepository
-	NotifSvc   service.NotificationService
-	MessageSvc service.MessageService
+	UserRepo      repository.UserRepository
+	AnalyticsRepo repository.AnalyticsRepository
+	NotifSvc      service.NotificationService
+	MessageSvc    service.MessageService
 
 	// All Controllers
 	AuthCtrl         *controllers.AuthController
@@ -73,7 +74,7 @@ func Build(db *gorm.DB, hub *ws.Hub) *AppContainer {
 	// C-1: backfill now runs inside RunMigrations (before Listen); no-op here.
 
 	// ── Services ──────────────────────────────────────────────────────────────
-	notifSvc := service.NewNotificationService(notifRepo, hub, db)
+	notifSvc := service.NewNotificationService(notifRepo, hub)
 	authSvc := service.NewAuthService(userRepo, profileRepo)
 	profileSvc := service.NewProfileService(profileRepo, userRepo)
 	companySvc := service.NewCompanyService(companyRepo, userRepo, profileRepo)
@@ -83,18 +84,19 @@ func Build(db *gorm.DB, hub *ws.Hub) *AppContainer {
 	eventSvc := service.NewEventService(eventRepo, agendaRepo, regRepo, userRepo)
 	jobSvc := service.NewJobService(jobRepo, jobAppRepo, companyRepo, userRepo, notifSvc)
 	reportSvc := service.NewReportService(reportRepo)
-	adminSvc := service.NewAdminService(adminRepo, reportRepo, categoryRepo, logRepo, notifSvc, db)
-	announcementSvc := service.NewAnnouncementService(announcementRepo, userRepo, notifSvc, adminSvc, db)
+	adminSvc := service.NewAdminService(adminRepo, reportRepo, categoryRepo, logRepo, notifSvc)
+	announcementSvc := service.NewAnnouncementService(announcementRepo, userRepo, notifSvc, adminSvc)
 	recommendSvc := service.NewRecommendationService(mentorRepo)
 	mentorSvc := service.NewMentorService(profileRepo, mentorRepo, mentorRequestRepo, mentoringSessionRepo, recommendSvc, userRepo, notifSvc)
 	followSvc := service.NewFollowService(followRepo, userRepo, notifSvc)
 	messageSvc := service.NewMessageService(messageRepo, followRepo)
 	analyticsSvc := service.NewAnalyticsService(analyticsRepo)
-	evalSvc := service.NewEvaluationService(mentorRequestRepo, mentorSvc, db)
+	evalSvc := service.NewEvaluationService(mentorRequestRepo, mentorSvc, userRepo, profileRepo)
 
 	// ── Controllers ───────────────────────────────────────────────────────────
 	return &AppContainer{
 		UserRepo:         userRepo,
+		AnalyticsRepo:    analyticsRepo,
 		NotifSvc:         notifSvc,
 		MessageSvc:       messageSvc,
 		AuthCtrl:         controllers.NewAuthController(authSvc),

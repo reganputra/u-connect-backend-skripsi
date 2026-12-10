@@ -1,12 +1,15 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"crypto/subtle"
 	"errors"
 	"log"
 	"net"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -16,6 +19,8 @@ import (
 	"github.com/gofiber/fiber/v2/middleware/recover"
 	"github.com/reganputra/skripsi-backend/config"
 	"github.com/reganputra/skripsi-backend/container"
+	"github.com/reganputra/skripsi-backend/controllers"
+	"github.com/reganputra/skripsi-backend/metrics"
 	"github.com/reganputra/skripsi-backend/routes"
 	"github.com/reganputra/skripsi-backend/scheduler"
 	"github.com/reganputra/skripsi-backend/utils"
@@ -30,9 +35,9 @@ func main() {
 	// Load environment variables from .env file
 	utils.LoadEnvFile(".env")
 
-	// Validate required environment variables before starting
-	if os.Getenv("JWT_SECRET") == "" {
-		log.Fatal("❌ JWT_SECRET environment variable is not set")
+	// Validate required environment variables before starting (M-5 fail-fast).
+	if err := utils.ValidateRequiredEnv(); err != nil {
+		log.Fatalf("❌ %v", err)
 	}
 
 	// Connect to the database
@@ -66,6 +71,9 @@ func main() {
 		log.Fatalf("WebSocket startup failed: %v", err)
 	}
 	tickets := ws.NewTicketStore(redisClient)
+	metrics.RegisterGaugeFunc("ws_connected_clients", "Locally connected WebSocket clients on this replica.", func() int64 {
+		return int64(hub.ClientCount())
+	})
 	go hub.Run()
 
 	// ── Build Dependencies via Container ──────────────────────────────────────
@@ -77,6 +85,7 @@ func main() {
 		ReadTimeout:  15 * time.Second,
 		WriteTimeout: 15 * time.Second,
 		IdleTimeout:  60 * time.Second,
+		ErrorHandler: controllers.CentralErrorHandler,
 	})
 
 	// Panic recovery — catches any handler panic, logs it with stack
@@ -147,6 +156,23 @@ func main() {
 		})
 	})
 
+	// ── Operational metrics (C-5) ─────────────────────────────────────────────
+	app.Get("/metrics", func(c *fiber.Ctx) error {
+		if expected := strings.TrimSpace(os.Getenv("METRICS_TOKEN")); expected != "" {
+			parts := strings.Fields(c.Get("Authorization"))
+			if len(parts) != 2 || !strings.EqualFold(parts[0], "Bearer") ||
+				subtle.ConstantTimeCompare([]byte(parts[1]), []byte(expected)) != 1 {
+				return c.SendStatus(fiber.StatusUnauthorized)
+			}
+		}
+		var buf bytes.Buffer
+		if err := metrics.WritePrometheus(&buf); err != nil {
+			return c.SendStatus(fiber.StatusInternalServerError)
+		}
+		c.Set(fiber.HeaderContentType, "text/plain; version=0.0.4; charset=utf-8")
+		return c.Send(buf.Bytes())
+	})
+
 	app.Use(func(ctx *fiber.Ctx) error { ctx.Locals("auth_user_repository", c.UserRepo); return ctx.Next() })
 
 	// ── Routes ────────────────────────────────────────────────────────────────
@@ -155,10 +181,10 @@ func main() {
 	routes.SetupDirectoryRoutes(app, c.DirectoryCtrl)
 	routes.RegisterCompanyRoutes(app, c.CompanyCtrl)
 	routes.RegisterPortfolioRoutes(app, c.PortfolioCtrl)
-	routes.RegisterFeedRoutes(app, c.FeedCtrl, db)
-	routes.RegisterGroupRoutes(app, c.GroupCtrl, db)
-	routes.RegisterEventRoutes(app, c.EventCtrl, db)
-	routes.RegisterJobRoutes(app, c.JobCtrl, db)
+	routes.RegisterFeedRoutes(app, c.FeedCtrl, c.AnalyticsRepo)
+	routes.RegisterGroupRoutes(app, c.GroupCtrl, c.AnalyticsRepo)
+	routes.RegisterEventRoutes(app, c.EventCtrl, c.AnalyticsRepo)
+	routes.RegisterJobRoutes(app, c.JobCtrl, c.AnalyticsRepo)
 	routes.RegisterReportRoutes(app, c.ReportCtrl)
 	routes.RegisterAdminRoutes(app, c.AdminCtrl, c.AuthCtrl, c.EvalCtrl)
 	routes.RegisterMentorRoutes(app, c.MentorCtrl)
@@ -208,7 +234,12 @@ func main() {
 		// 2. Cancel context → stops schedulers
 		cancelSchedulers()
 
-		// 3. Close WebSocket hub (signals all clients to disconnect)
+		// 3. Drain bounded notification delivery worker pool before closing WS hub
+		notifDrainCtx, notifDrainCancel := context.WithTimeout(context.Background(), 5*time.Second)
+		_ = c.NotifSvc.Shutdown(notifDrainCtx)
+		notifDrainCancel()
+
+		// 4. Close WebSocket hub (signals all clients to disconnect)
 		hub.Close()
 		_ = redisClient.Close()
 

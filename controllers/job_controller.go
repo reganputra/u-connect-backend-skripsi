@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"github.com/gofiber/fiber/v2"
+	"github.com/reganputra/skripsi-backend/constant"
 	"github.com/reganputra/skripsi-backend/dto"
 	"github.com/reganputra/skripsi-backend/service"
 	"github.com/reganputra/skripsi-backend/utils"
@@ -48,16 +49,14 @@ func (ctrl *JobController) CreateJobHandler(c *fiber.Ctx) error {
 
 	job, err := ctrl.jobSvc.CreateJob(userID, role, req)
 	if err != nil {
-		if err.Error() == "akses ditolak: hanya alumni atau partner yang dapat membuat lowongan" {
-			return utils.ErrorResponse(c, fiber.StatusForbidden, err.Error())
-		}
-		return utils.ErrorResponse(c, fiber.StatusBadRequest, err.Error())
+		cleanupUploadedAssets(imageURL)
+		return respondServiceError(c, err, fiber.StatusBadRequest)
 	}
 	return utils.SuccessResponse(c, fiber.StatusCreated, job)
 }
 
 func (ctrl *JobController) GetJobsHandler(c *fiber.Ctx) error {
-	page, limit := utils.ParsePagination(c, 10)
+	page, limit := utils.ParsePagination(c, constant.DefaultLimit)
 	search := c.Query("search", "")
 	jobType := c.Query("job_type", "")
 	status := c.Query("status", "")
@@ -75,7 +74,7 @@ func (ctrl *JobController) GetMyOwnedJobsHandler(c *fiber.Ctx) error {
 		return utils.ErrorResponse(c, fiber.StatusUnauthorized, err.Error())
 	}
 
-	page, limit := utils.ParsePagination(c, 10)
+	page, limit := utils.ParsePagination(c, constant.DefaultLimit)
 
 	jobs, total, err := ctrl.jobSvc.GetMyOwnedJobs(userID, page, limit)
 	if err != nil {
@@ -126,10 +125,8 @@ func (ctrl *JobController) UpdateJobHandler(c *fiber.Ctx) error {
 
 	job, err := ctrl.jobSvc.UpdateJob(userID, uint(jobID), req)
 	if err != nil {
-		if err.Error() == "akses ditolak" {
-			return utils.ErrorResponse(c, fiber.StatusForbidden, err.Error())
-		}
-		return utils.ErrorResponse(c, fiber.StatusBadRequest, err.Error())
+		cleanupUploadedAssets(imageURL)
+		return respondServiceError(c, err, fiber.StatusBadRequest)
 	}
 	return utils.SuccessResponse(c, fiber.StatusOK, job)
 }
@@ -144,10 +141,7 @@ func (ctrl *JobController) DeleteJobHandler(c *fiber.Ctx) error {
 		return nil
 	}
 	if err := ctrl.jobSvc.DeleteJob(userID, jobID); err != nil {
-		if err.Error() == "akses ditolak" {
-			return utils.ErrorResponse(c, fiber.StatusForbidden, err.Error())
-		}
-		return utils.ErrorResponse(c, fiber.StatusNotFound, err.Error())
+		return respondServiceError(c, err, fiber.StatusNotFound)
 	}
 	return utils.SuccessResponse(c, fiber.StatusOK, fiber.Map{"message": "lowongan berhasil dihapus"})
 }
@@ -196,10 +190,7 @@ func (ctrl *JobController) ApplyForJobHandler(c *fiber.Ctx) error {
 
 	app, err := ctrl.jobSvc.ApplyForJob(userID, role, jobID, req)
 	if err != nil {
-		if err.Error() == "akses ditolak: hanya student atau alumni yang dapat melamar" {
-			return utils.ErrorResponse(c, fiber.StatusForbidden, err.Error())
-		}
-		return utils.ErrorResponse(c, fiber.StatusBadRequest, err.Error())
+		return respondServiceError(c, err, fiber.StatusBadRequest)
 	}
 	return utils.SuccessResponse(c, fiber.StatusCreated, app)
 }
@@ -219,10 +210,7 @@ func (ctrl *JobController) WithdrawApplicationHandler(c *fiber.Ctx) error {
 	}
 
 	if err := ctrl.jobSvc.WithdrawApplication(userID, role, jobID); err != nil {
-		if err.Error() == "akses ditolak: hanya student atau alumni yang dapat menarik lamaran" {
-			return utils.ErrorResponse(c, fiber.StatusForbidden, err.Error())
-		}
-		return utils.ErrorResponse(c, fiber.StatusBadRequest, err.Error())
+		return respondServiceError(c, err, fiber.StatusBadRequest)
 	}
 	return utils.SuccessResponse(c, fiber.StatusOK, fiber.Map{"message": "lamaran berhasil ditarik"})
 }
@@ -238,10 +226,7 @@ func (ctrl *JobController) GetApplicantsHandler(c *fiber.Ctx) error {
 	}
 	apps, err := ctrl.jobSvc.GetApplicants(userID, jobID)
 	if err != nil {
-		if err.Error() == "akses ditolak" {
-			return utils.ErrorResponse(c, fiber.StatusForbidden, err.Error())
-		}
-		return utils.ErrorResponse(c, fiber.StatusNotFound, err.Error())
+		return respondServiceError(c, err, fiber.StatusNotFound)
 	}
 	return utils.SuccessResponse(c, fiber.StatusOK, apps)
 }
@@ -275,10 +260,7 @@ func (ctrl *JobController) UpdateApplicationStatusHandler(c *fiber.Ctx) error {
 
 	app, err := ctrl.jobSvc.UpdateApplicationStatus(userID, appID, body.Status)
 	if err != nil {
-		if err.Error() == "akses ditolak" {
-			return utils.ErrorResponse(c, fiber.StatusForbidden, err.Error())
-		}
-		return utils.ErrorResponse(c, fiber.StatusBadRequest, err.Error())
+		return respondServiceError(c, err, fiber.StatusBadRequest)
 	}
 	return utils.SuccessResponse(c, fiber.StatusOK, app)
 }

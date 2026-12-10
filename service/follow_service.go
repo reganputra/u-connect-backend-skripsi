@@ -29,11 +29,11 @@ func NewFollowService(repo repository.FollowRepository, userRepo repository.User
 func (s *followService) Follow(followerID, followingID uint, followerRole string) error {
 	// Role guard
 	if followerRole != constant.RoleStudent && followerRole != constant.RoleAlumni {
-		return errors.New("hanya student dan alumni yang dapat mengikuti pengguna")
+		return ForbiddenError("hanya student dan alumni yang dapat mengikuti pengguna")
 	}
 	// Self-follow guard
 	if followerID == followingID {
-		return errors.New("tidak dapat mengikuti diri sendiri")
+		return BadRequestError("tidak dapat mengikuti diri sendiri")
 	}
 	// Duplicate guard (pre-check to avoid unnecessary DB write)
 	already, err := s.repo.IsFollowing(followerID, followingID)
@@ -41,12 +41,12 @@ func (s *followService) Follow(followerID, followingID uint, followerRole string
 		return err
 	}
 	if already {
-		return errors.New("anda sudah mengikuti pengguna ini")
+		return ConflictError("anda sudah mengikuti pengguna ini")
 	}
 	if err := s.repo.Follow(followerID, followingID); err != nil {
 		// Race condition: another request created the row between IsFollowing and Follow.
 		if errors.Is(err, repository.ErrAlreadyFollowing) {
-			return errors.New("anda sudah mengikuti pengguna ini")
+			return ConflictError("anda sudah mengikuti pengguna ini")
 		}
 		return err
 	}

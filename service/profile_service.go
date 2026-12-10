@@ -228,7 +228,7 @@ func (s *profileService) CreateProfile(userID uint, req ProfileRequest) (*models
 func (s *profileService) GetProfile(userID uint) (*models.UserProfile, error) {
 	profile, err := s.profileRepo.FindProfileByUserID(userID)
 	if err != nil {
-		return nil, errors.New("profil tidak ditemukan")
+		return nil, NotFoundError("profil tidak ditemukan")
 	}
 	return profile, nil
 }
@@ -236,7 +236,7 @@ func (s *profileService) GetProfile(userID uint) (*models.UserProfile, error) {
 func (s *profileService) GetPublicProfile(targetUserID uint) (*models.UserProfile, error) {
 	profile, err := s.profileRepo.FindProfileByUserID(targetUserID)
 	if err != nil {
-		return nil, errors.New("profil tidak ditemukan")
+		return nil, NotFoundError("profil tidak ditemukan")
 	}
 	return profile, nil
 }
@@ -336,7 +336,7 @@ func (s *profileService) UpdateProfile(userID uint, req ProfileRequest) (*models
 func (s *profileService) DeleteProfile(userID uint) error {
 	_, err := s.profileRepo.FindProfileByUserID(userID)
 	if err != nil {
-		return errors.New("profil tidak ditemukan")
+		return NotFoundError("profil tidak ditemukan")
 	}
 	return s.profileRepo.DeleteProfileByUserID(userID)
 }
@@ -369,16 +369,16 @@ func (s *profileService) AddExperience(userID uint, req ExperienceRequest) (*mod
 func (s *profileService) UpdateExperience(userID uint, expID uint, req ExperienceRequest) (*models.UserExperience, error) {
 	profile, err := s.profileRepo.FindProfileByUserID(userID)
 	if err != nil {
-		return nil, errors.New("profil tidak ditemukan")
+		return nil, NotFoundError("profil tidak ditemukan")
 	}
 
 	exp, err := s.profileRepo.FindExperienceByID(expID)
 	if err != nil {
-		return nil, errors.New("pengalaman tidak ditemukan")
+		return nil, NotFoundError("pengalaman tidak ditemukan")
 	}
 
 	if exp.UserProfileID != profile.ID {
-		return nil, errors.New("akses ditolak")
+		return nil, ErrForbidden
 	}
 
 	if req.CompanyName != "" {
@@ -402,16 +402,16 @@ func (s *profileService) UpdateExperience(userID uint, expID uint, req Experienc
 func (s *profileService) DeleteExperience(userID uint, expID uint) error {
 	profile, err := s.profileRepo.FindProfileByUserID(userID)
 	if err != nil {
-		return errors.New("profil tidak ditemukan")
+		return NotFoundError("profil tidak ditemukan")
 	}
 
 	exp, err := s.profileRepo.FindExperienceByID(expID)
 	if err != nil {
-		return errors.New("pengalaman tidak ditemukan")
+		return NotFoundError("pengalaman tidak ditemukan")
 	}
 
 	if exp.UserProfileID != profile.ID {
-		return errors.New("akses ditolak")
+		return ErrForbidden
 	}
 
 	return s.profileRepo.DeleteExperience(expID)
@@ -420,7 +420,7 @@ func (s *profileService) DeleteExperience(userID uint, expID uint) error {
 func (s *profileService) UpdateProfilePicture(userID uint, pictureURL string) error {
 	profile, err := s.profileRepo.FindProfileByUserID(userID)
 	if err != nil {
-		return errors.New("profil tidak ditemukan")
+		return NotFoundError("profil tidak ditemukan")
 	}
 	profile.ProfilePicture = pictureURL
 	return s.profileRepo.UpdateProfile(profile)
@@ -479,7 +479,7 @@ func (s *profileService) AdminPatchProfile(targetUserID uint, req AdminProfilePa
 		updates["mentor_description"] = *req.MentorDescription
 	}
 	if len(updates) == 0 {
-		return errors.New("tidak ada field yang diberikan untuk diupdate")
+		return ErrNoFieldsToUpdate
 	}
 	return s.profileRepo.PatchProfileByUserID(targetUserID, updates)
 }

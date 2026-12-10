@@ -1,49 +1,43 @@
 package utils
 
 import (
+	"fmt"
 	"os"
 	"strings"
+
+	"github.com/joho/godotenv"
 )
 
-// LoadEnvFile membaca file .env dan menyetel variabel lingkungan.
-// File ini melewatkan baris kosong dan baris komentar yang dimulai dengan '#'.
-// Variabel lingkungan yang ada tidak ditimpa.
+// LoadEnvFile loads environment variables from filename using godotenv (supporting
+// quoted values, export prefixes, and inline comments) without overriding variables
+// already present in the process environment (M-5). Missing files are ignored.
 func LoadEnvFile(filename string) {
-	data, err := os.ReadFile(filename)
-	if err != nil {
-		// File .env opsional, abaikan secara diam-diam jika tidak ditemukan
+	if _, err := os.Stat(filename); err != nil {
 		return
 	}
-
-	lines := strings.Split(strings.ReplaceAll(string(data), "\r\n", "\n"), "\n")
-	for _, line := range lines {
-		line = strings.TrimSpace(line)
-
-		// Lewati baris kosong dan komentar
-		if line == "" || strings.HasPrefix(line, "#") {
-			continue
-		}
-
-		parts := strings.SplitN(line, "=", 2)
-		if len(parts) != 2 {
-			continue
-		}
-
-		key := strings.TrimSpace(parts[0])
-		value := strings.TrimSpace(parts[1])
-
-		// Hanya mengatur jika belum didefinisikan di lingkungan
-		if os.Getenv(key) == "" {
-			os.Setenv(key, value)
-		}
-	}
+	_ = godotenv.Load(filename)
 }
 
-// GetEnv mengembalikan nilai variabel lingkungan yang bernama dengan key.
-// Jika variabel tidak diatur atau kosong, ia mengembalikan nilai fallback.
+// GetEnv returns the non-empty environment variable key, or fallback if unset/empty.
 func GetEnv(key, fallback string) string {
 	if value, ok := os.LookupEnv(key); ok && value != "" {
 		return value
 	}
 	return fallback
+}
+
+// ValidateRequiredEnv enforces fail-fast checks on mandatory configuration (M-5).
+func ValidateRequiredEnv() error {
+	if strings.TrimSpace(os.Getenv("JWT_SECRET")) == "" {
+		return fmt.Errorf("JWT_SECRET environment variable is not set")
+	}
+	if strings.TrimSpace(os.Getenv("REDIS_URL")) == "" {
+		return fmt.Errorf("REDIS_URL environment variable is not set")
+	}
+	if strings.EqualFold(strings.TrimSpace(os.Getenv("APP_ENV")), "production") {
+		if strings.TrimSpace(os.Getenv("DATABASE_URL")) == "" && strings.TrimSpace(os.Getenv("DB_HOST")) == "" {
+			return fmt.Errorf("DATABASE_URL (or DB_HOST) must be set when APP_ENV=production")
+		}
+	}
+	return nil
 }

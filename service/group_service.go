@@ -301,12 +301,7 @@ func (s *groupService) CreateGroup(userID uint, req GroupRequest) (*models.Group
 }
 
 func (s *groupService) GetGroups(page, limit int) ([]*GroupListItemResponse, int64, error) {
-	if page < 1 {
-		page = 1
-	}
-	if limit < 1 || limit > 100 {
-		limit = 20
-	}
+	page, limit = utils.NormalizePagination(page, limit)
 
 	groups, total, err := s.groupRepo.FindGroups(page, limit)
 	if err != nil {
@@ -343,16 +338,11 @@ func (s *groupService) GetGroups(page, limit int) ([]*GroupListItemResponse, int
 }
 
 func (s *groupService) GetGroupByID(id uint, articlePage, articleLimit int) (*GroupDetailResponse, error) {
-	if articlePage < 1 {
-		articlePage = 1
-	}
-	if articleLimit < 1 || articleLimit > 50 {
-		articleLimit = 10
-	}
+	articlePage, articleLimit = utils.NormalizePagination(articlePage, articleLimit)
 
 	group, err := s.groupRepo.FindGroupByID(id)
 	if err != nil {
-		return nil, errors.New("grup tidak ditemukan")
+		return nil, NotFoundError("grup tidak ditemukan")
 	}
 
 	// Fetch articles with pagination (bounded); avoids loading all articles at once.
@@ -432,12 +422,7 @@ func (s *groupService) GetGroupByID(id uint, articlePage, articleLimit int) (*Gr
 }
 
 func (s *groupService) GetOwnedGroups(userID uint, page, limit int) ([]models.Group, int64, error) {
-	if page < 1 {
-		page = 1
-	}
-	if limit < 1 || limit > 100 {
-		limit = 20
-	}
+	page, limit = utils.NormalizePagination(page, limit)
 	groups, total, err := s.groupRepo.FindGroupsByOwner(userID, page, limit)
 	if err != nil {
 		return nil, 0, err
@@ -450,11 +435,11 @@ func (s *groupService) GetOwnedGroups(userID uint, page, limit int) ([]models.Gr
 
 func (s *groupService) UpdateGroup(userID uint, groupID uint, req GroupRequest) (*models.Group, error) {
 	if !s.isOwner(groupID, userID) {
-		return nil, errors.New("akses ditolak: hanya pemilik grup")
+		return nil, ForbiddenError("akses ditolak: hanya pemilik grup")
 	}
 	group, err := s.groupRepo.FindGroupByID(groupID)
 	if err != nil {
-		return nil, errors.New("grup tidak ditemukan")
+		return nil, NotFoundError("grup tidak ditemukan")
 	}
 	if req.Category != "" {
 		group.Category = req.Category
@@ -486,7 +471,7 @@ func (s *groupService) UpdateGroup(userID uint, groupID uint, req GroupRequest) 
 
 func (s *groupService) DeleteGroup(userID uint, groupID uint) error {
 	if !s.isOwner(groupID, userID) {
-		return errors.New("akses ditolak: hanya pemilik grup")
+		return ForbiddenError("akses ditolak: hanya pemilik grup")
 	}
 	return s.groupRepo.DeleteGroup(groupID)
 }
@@ -514,12 +499,7 @@ func (s *groupService) LeaveGroup(userID uint, groupID uint) error {
 }
 
 func (s *groupService) GetGroupMembers(groupID uint, page, limit int) ([]models.GroupMember, int64, error) {
-	if page < 1 {
-		page = 1
-	}
-	if limit < 1 || limit > 100 {
-		limit = 20
-	}
+	page, limit = utils.NormalizePagination(page, limit)
 	members, total, err := s.memberRepo.FindGroupMembers(groupID, page, limit)
 	if err != nil {
 		return nil, 0, err
@@ -531,12 +511,7 @@ func (s *groupService) GetGroupMembers(groupID uint, page, limit int) ([]models.
 }
 
 func (s *groupService) GetJoinedGroups(userID uint, page, limit int) ([]models.Group, int64, error) {
-	if page < 1 {
-		page = 1
-	}
-	if limit < 1 || limit > 100 {
-		limit = 20
-	}
+	page, limit = utils.NormalizePagination(page, limit)
 	groups, total, err := s.memberRepo.FindJoinedGroups(userID, page, limit)
 	if err != nil {
 		return nil, 0, err
@@ -549,7 +524,7 @@ func (s *groupService) GetJoinedGroups(userID uint, page, limit int) ([]models.G
 
 func (s *groupService) KickMember(ownerID uint, groupID uint, targetUserID uint, reason string) error {
 	if !s.isOwner(groupID, ownerID) {
-		return errors.New("akses ditolak: hanya pemilik grup")
+		return ForbiddenError("akses ditolak: hanya pemilik grup")
 	}
 	if ownerID == targetUserID {
 		return errors.New("pemilik tidak dapat mengeluarkan dirinya sendiri")
@@ -583,7 +558,7 @@ func (s *groupService) KickMember(ownerID uint, groupID uint, targetUserID uint,
 
 func (s *groupService) CreateGroupArticle(userID uint, groupID uint, req GroupArticleRequest) (*models.GroupArticle, error) {
 	if !s.isMember(groupID, userID) {
-		return nil, errors.New("akses ditolak: hanya anggota grup")
+		return nil, ForbiddenError("akses ditolak: hanya anggota grup")
 	}
 	if req.Title == "" || req.Content == "" {
 		return nil, errors.New("judul dan konten wajib diisi")
@@ -616,7 +591,7 @@ func (s *groupService) CreateGroupArticle(userID uint, groupID uint, req GroupAr
 func (s *groupService) GetGroupArticleDetail(userID uint, articleID uint) (*GroupArticleDetailResponse, error) {
 	article, err := s.articleRepo.FindGroupArticleByID(articleID)
 	if err != nil {
-		return nil, errors.New("artikel tidak ditemukan")
+		return nil, NotFoundError("artikel tidak ditemukan")
 	}
 	ApplyUserPicture(&article.User)
 	comments, _ := s.articleRepo.FindAllCommentsByArticleID(articleID)
@@ -657,10 +632,10 @@ func (s *groupService) GetGroupArticleDetail(userID uint, articleID uint) (*Grou
 func (s *groupService) UpdateGroupArticle(userID uint, articleID uint, req GroupArticleRequest) (*models.GroupArticle, error) {
 	article, err := s.articleRepo.FindGroupArticleByID(articleID)
 	if err != nil {
-		return nil, errors.New("artikel tidak ditemukan")
+		return nil, NotFoundError("artikel tidak ditemukan")
 	}
 	if article.UserID != userID && !s.isOwner(article.GroupID, userID) {
-		return nil, errors.New("akses ditolak")
+		return nil, ErrForbidden
 	}
 	if req.Title != "" {
 		article.Title = req.Title
@@ -697,10 +672,10 @@ func (s *groupService) UpdateGroupArticle(userID uint, articleID uint, req Group
 func (s *groupService) DeleteGroupArticle(userID uint, articleID uint) error {
 	article, err := s.articleRepo.FindGroupArticleByID(articleID)
 	if err != nil {
-		return errors.New("artikel tidak ditemukan")
+		return NotFoundError("artikel tidak ditemukan")
 	}
 	if article.UserID != userID && !s.isOwner(article.GroupID, userID) {
-		return errors.New("akses ditolak")
+		return ErrForbidden
 	}
 	return s.articleRepo.DeleteGroupArticle(articleID)
 }
@@ -710,10 +685,10 @@ func (s *groupService) DeleteGroupArticle(userID uint, articleID uint) error {
 func (s *groupService) AddGroupComment(userID uint, articleID uint, req GroupCommentRequest) (*models.GroupComment, error) {
 	article, err := s.articleRepo.FindGroupArticleByID(articleID)
 	if err != nil {
-		return nil, errors.New("artikel tidak ditemukan")
+		return nil, NotFoundError("artikel tidak ditemukan")
 	}
 	if !s.isMember(article.GroupID, userID) {
-		return nil, errors.New("akses ditolak: hanya anggota grup")
+		return nil, ForbiddenError("akses ditolak: hanya anggota grup")
 	}
 	if req.Content == "" {
 		return nil, errors.New("konten wajib diisi")
@@ -781,10 +756,10 @@ func (s *groupService) UpdateGroupComment(userID uint, commentID uint, req Group
 	}
 	comment, err := s.commentRepo.FindGroupCommentByID(commentID)
 	if err != nil {
-		return nil, errors.New("komentar tidak ditemukan")
+		return nil, NotFoundError("komentar tidak ditemukan")
 	}
 	if comment.UserID != userID {
-		return nil, errors.New("akses ditolak")
+		return nil, ErrForbidden
 	}
 	comment.Content = req.Content
 	if err := s.commentRepo.UpdateGroupComment(comment); err != nil {
@@ -797,11 +772,11 @@ func (s *groupService) UpdateGroupComment(userID uint, commentID uint, req Group
 func (s *groupService) DeleteGroupComment(userID uint, commentID uint) error {
 	comment, err := s.commentRepo.FindGroupCommentByID(commentID)
 	if err != nil {
-		return errors.New("komentar tidak ditemukan")
+		return NotFoundError("komentar tidak ditemukan")
 	}
 	article, _ := s.articleRepo.FindGroupArticleByID(comment.ArticleID)
 	if comment.UserID != userID && (article == nil || !s.isOwner(article.GroupID, userID)) {
-		return errors.New("akses ditolak")
+		return ErrForbidden
 	}
 	return s.commentRepo.DeleteGroupComment(commentID)
 }
@@ -814,10 +789,10 @@ func (s *groupService) ReactToGroupArticle(userID uint, articleID uint, req Grou
 	}
 	article, err := s.articleRepo.FindGroupArticleByID(articleID)
 	if err != nil {
-		return "", errors.New("artikel tidak ditemukan")
+		return "", NotFoundError("artikel tidak ditemukan")
 	}
 	if !s.isMember(article.GroupID, userID) {
-		return "", errors.New("akses ditolak: hanya anggota grup")
+		return "", ForbiddenError("akses ditolak: hanya anggota grup")
 	}
 	existing, err := s.groupReactionRepo.FindGroupReaction(userID, &articleID, nil)
 	if err == nil {
@@ -845,11 +820,11 @@ func (s *groupService) ReactToGroupComment(userID uint, commentID uint, req Grou
 	}
 	comment, err := s.commentRepo.FindGroupCommentByID(commentID)
 	if err != nil {
-		return "", errors.New("komentar tidak ditemukan")
+		return "", NotFoundError("komentar tidak ditemukan")
 	}
 	article, _ := s.articleRepo.FindGroupArticleByID(comment.ArticleID)
 	if article != nil && !s.isMember(article.GroupID, userID) {
-		return "", errors.New("akses ditolak: hanya anggota grup")
+		return "", ForbiddenError("akses ditolak: hanya anggota grup")
 	}
 	existing, err := s.groupReactionRepo.FindGroupReaction(userID, nil, &commentID)
 	if err == nil {

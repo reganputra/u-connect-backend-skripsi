@@ -293,7 +293,7 @@ func (ctrl *ProfileController) UpdateExperience(c *fiber.Ctx) error {
 
 	exp, err := ctrl.profileSvc.UpdateExperience(userID, expID, req)
 	if err != nil {
-		return utils.ErrorResponse(c, fiber.StatusBadRequest, err.Error())
+		return respondServiceError(c, err, fiber.StatusBadRequest)
 	}
 
 	return utils.SuccessResponse(c, fiber.StatusOK, exp)
@@ -311,7 +311,7 @@ func (ctrl *ProfileController) DeleteExperience(c *fiber.Ctx) error {
 	}
 
 	if err := ctrl.profileSvc.DeleteExperience(userID, expID); err != nil {
-		return utils.ErrorResponse(c, fiber.StatusBadRequest, err.Error())
+		return respondServiceError(c, err, fiber.StatusBadRequest)
 	}
 
 	return utils.SuccessResponse(c, fiber.StatusOK, fiber.Map{"message": "pengalaman berhasil dihapus"})

@@ -1,6 +1,7 @@
 package test
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -565,7 +566,8 @@ func TestNotificationFlows(t *testing.T) {
 
 	t.Run("Event Reminder Notification", func(t *testing.T) {
 		db := ensureTestDB(t)
-		notifSvc := service.NewNotificationService(repository.NewNotificationRepository(db), noopDeliverer{}, db)
+		notifSvc := service.NewNotificationService(repository.NewNotificationRepository(db), noopDeliverer{})
+		defer func() { _ = notifSvc.Shutdown(context.Background()) }()
 
 		s7 := newSuffix()
 		ownerToken, _ := registerAndLogin(t, s7, "Reminder Owner", "reminder-owner+"+s7+"@test.com", "alumni", "FIK", "IF")

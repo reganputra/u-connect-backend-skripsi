@@ -1,6 +1,7 @@
 package repository
 
 import (
+	"fmt"
 	"time"
 
 	"github.com/reganputra/skripsi-backend/models"
@@ -10,6 +11,8 @@ import (
 type NotificationRepository interface {
 	Create(n *models.Notification) error
 	UpdateRedirectURL(id uint, url string) error
+	MarkDelivered(id uint, deliveredAt time.Time) error
+	ResolveRedirectURL(userID uint, refType string, refID uint) string
 	GetByUserID(userID uint, page, limit int) ([]models.Notification, int64, error)
 	MarkAsRead(notificationID, userID uint) error
 	MarkAllAsRead(userID uint) error
@@ -31,6 +34,83 @@ func (r *notificationRepository) Create(n *models.Notification) error {
 
 func (r *notificationRepository) UpdateRedirectURL(id uint, url string) error {
 	return r.db.Model(&models.Notification{}).Where("id = ?", id).Update("redirect_url", url).Error
+}
+
+func (r *notificationRepository) MarkDelivered(id uint, deliveredAt time.Time) error {
+	if id == 0 {
+		return nil
+	}
+	return r.db.Model(&models.Notification{}).Where("id = ?", id).Update("delivered_at", deliveredAt).Error
+}
+
+// ResolveRedirectURL computes the frontend route for a notification reference (M-1).
+func (r *notificationRepository) ResolveRedirectURL(userID uint, refType string, refID uint) string {
+	switch refType {
+	case "post":
+		return fmt.Sprintf("/feed/%d", refID)
+	case "comment":
+		if r.db != nil {
+			var comment models.Comment
+			if err := r.db.Select("id", "post_id").First(&comment, refID).Error; err == nil {
+				return fmt.Sprintf("/feed/%d", comment.PostID)
+			}
+		}
+		return fmt.Sprintf("/comments/%d", refID)
+	case "group":
+		return fmt.Sprintf("/groups/%d", refID)
+	case "group_article":
+		if r.db != nil {
+			var article models.GroupArticle
+			if err := r.db.Select("id", "group_id").First(&article, refID).Error; err == nil {
+				return fmt.Sprintf("/groups/%d/article/%d", article.GroupID, article.ID)
+			}
+		}
+		return fmt.Sprintf("/groups/articles/%d", refID)
+	case "group_comment":
+		if r.db != nil {
+			var row struct {
+				ArticleID uint
+				GroupID   uint
+			}
+			r.db.Raw(`
+				SELECT gc.article_id, ga.group_id
+				FROM group_comments gc
+				JOIN group_articles ga ON ga.id = gc.article_id
+				WHERE gc.id = ? AND gc.deleted_at IS NULL AND ga.deleted_at IS NULL
+			`, refID).Scan(&row)
+			if row.ArticleID != 0 {
+				return fmt.Sprintf("/groups/%d/article/%d", row.GroupID, row.ArticleID)
+			}
+		}
+		return fmt.Sprintf("/groups/comments/%d", refID)
+	case "event":
+		return fmt.Sprintf("/events/%d", refID)
+	case "job":
+		return fmt.Sprintf("/jobs/%d", refID)
+	case "job_application":
+		return "/jobs/applications/mine"
+	case "follow":
+		return fmt.Sprintf("/directory/%d", refID)
+	case "mentor_request":
+		return "/student/requests"
+	case "report":
+		return "/reports/mine"
+	case "message":
+		if r.db != nil {
+			var msg models.Message
+			if err := r.db.Select("id", "sender_id", "receiver_id").First(&msg, refID).Error; err == nil {
+				if msg.ReceiverID == userID {
+					return fmt.Sprintf("/messages/%d", msg.SenderID)
+				}
+				if msg.SenderID == userID {
+					return fmt.Sprintf("/messages/%d", msg.ReceiverID)
+				}
+			}
+		}
+		return "/messages"
+	default:
+		return ""
+	}
 }
 
 func (r *notificationRepository) GetByUserID(userID uint, page, limit int) ([]models.Notification, int64, error) {

@@ -6,31 +6,59 @@ import (
 	"time"
 
 	"github.com/gofiber/fiber/v2"
+	"github.com/reganputra/skripsi-backend/constant"
 	"github.com/reganputra/skripsi-backend/dto"
 )
 
-// ParsePagination reads page/limit query params with caller-supplied defaults
-// and clamps them to sane bounds. A non-positive page defaults to 1; a
-// non-positive limit falls back to defaultLimit; an over-large limit is capped
-// at MaxLimit from the constant package.
-func ParsePagination(c *fiber.Ctx, defaultLimit int) (page, limit int) {
-	page, _ = strconv.Atoi(c.Query("page", "1"))
-	if page <= 0 {
-		page = 1
+// PaginationParams is the canonical pagination parameter pair used across list endpoints (M-5).
+type PaginationParams struct {
+	Page  int
+	Limit int
+}
+
+// ParsePaginationParams reads page/limit query params using constant.DefaultPage,
+// caller defaultLimit (falling back to constant.DefaultLimit), and constant.MaxLimit.
+func ParsePaginationParams(c *fiber.Ctx, defaultLimit int) PaginationParams {
+	if defaultLimit <= 0 || defaultLimit > constant.MaxLimit {
+		defaultLimit = constant.DefaultLimit
 	}
-	limit, _ = strconv.Atoi(c.Query("limit", strconv.Itoa(defaultLimit)))
+	page, _ := strconv.Atoi(c.Query("page", strconv.Itoa(constant.DefaultPage)))
+	if page < constant.DefaultPage {
+		page = constant.DefaultPage
+	}
+	limit, _ := strconv.Atoi(c.Query("limit", strconv.Itoa(defaultLimit)))
 	if limit <= 0 {
 		limit = defaultLimit
 	}
-	if limit > 100 {
-		limit = 100
+	if limit > constant.MaxLimit {
+		limit = constant.MaxLimit
+	}
+	return PaginationParams{Page: page, Limit: limit}
+}
+
+// ParsePagination reads page/limit query params with caller-supplied defaults
+// and clamps them to [1, constant.MaxLimit].
+func ParsePagination(c *fiber.Ctx, defaultLimit int) (page, limit int) {
+	p := ParsePaginationParams(c, defaultLimit)
+	return p.Page, p.Limit
+}
+
+// NormalizePagination clamps service-level page/limit arguments to canonical bounds.
+func NormalizePagination(page, limit int) (int, int) {
+	if page < constant.DefaultPage {
+		page = constant.DefaultPage
+	}
+	if limit <= 0 {
+		limit = constant.DefaultLimit
+	}
+	if limit > constant.MaxLimit {
+		limit = constant.MaxLimit
 	}
 	return page, limit
 }
 
-// ParseIDParam parses a uint path/query param and returns a standardized error
-// via ErrorResponse when it is missing or malformed. label is the resource name
-// inserted into the message (e.g. "pengguna", "mentor").
+// ParseIDParam parses a uint path/query param and returns an *IDParamError when
+// it is missing, zero, or malformed.
 func ParseIDParam(c *fiber.Ctx, param, label string) (uint, error) {
 	raw := c.Params(param)
 	if raw == "" {
@@ -57,8 +85,7 @@ func (e *IDParamError) Error() string {
 }
 
 // MustParseIDParam parses an ID param and writes the standardized 400 response
-// itself, returning the parsed value. The boolean ok is false when the response
-// was already sent (caller should return early).
+// itself, returning (id, false) when the error response was already sent.
 func MustParseIDParam(c *fiber.Ctx, param, label string) (uint, bool) {
 	id, err := ParseIDParam(c, param, label)
 	if err != nil {
@@ -68,8 +95,8 @@ func MustParseIDParam(c *fiber.Ctx, param, label string) (uint, bool) {
 	return id, true
 }
 
-// ParseRFC3339 parses an RFC3339 timestamp, returning a standardized error
-// when the value is empty or malformed.
+// ParseRFC3339 parses an RFC3339 timestamp, returning a *TimeParseError when
+// empty or malformed.
 func ParseRFC3339(value string) (*time.Time, error) {
 	if value == "" {
 		return nil, &TimeParseError{Value: value}
@@ -104,9 +131,9 @@ func ClampInt(v, min, max, def int) int {
 // ParseEvaluationParams reads the shared top_n / student_ids query params used by
 // the evaluation endpoints. topN is clamped to (0, max]; studentIDs is optional.
 func ParseEvaluationParams(c *fiber.Ctx, max int) (topN int, studentIDs []uint) {
-	topN, _ = strconv.Atoi(c.Query("top_n", "10"))
+	topN, _ = strconv.Atoi(c.Query("top_n", strconv.Itoa(constant.TopNDefault)))
 	if topN <= 0 || topN > max {
-		topN = 10
+		topN = constant.TopNDefault
 	}
 	if raw := c.Query("student_ids"); raw != "" {
 		for _, part := range strings.Split(raw, ",") {

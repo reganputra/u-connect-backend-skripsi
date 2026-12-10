@@ -208,12 +208,7 @@ func (s *feedService) CreatePost(userID uint, req PostRequest) (*models.Post, er
 }
 
 func (s *feedService) GetPosts(page, limit int) ([]*PostListItem, int64, error) {
-	if page < 1 {
-		page = 1
-	}
-	if limit < 1 || limit > 50 {
-		limit = 10
-	}
+	page, limit = utils.NormalizePagination(page, limit)
 	// 1.3: SQL COUNT subqueries — no more Preload + len() N+1.
 	rows, total, err := s.postRepo.FindPostsSummary(page, limit)
 	if err != nil {
@@ -263,7 +258,7 @@ func (s *feedService) GetPostByID(id uint) (*PostDetailResponse, error) {
 	wg.Wait()
 
 	if postErr != nil {
-		return nil, errors.New("postingan tidak ditemukan")
+		return nil, NotFoundError("postingan tidak ditemukan")
 	}
 	if commErr != nil {
 		return nil, errors.New("gagal memuat komentar")
@@ -302,10 +297,10 @@ func (s *feedService) GetPostByID(id uint) (*PostDetailResponse, error) {
 func (s *feedService) UpdatePost(userID uint, postID uint, req PostRequest) (*models.Post, error) {
 	post, err := s.postRepo.FindPostByID(postID)
 	if err != nil {
-		return nil, errors.New("postingan tidak ditemukan")
+		return nil, NotFoundError("postingan tidak ditemukan")
 	}
 	if !IsOwnerOrAdmin(s.userRepo, userID, post.UserID) {
-		return nil, errors.New("akses ditolak")
+		return nil, ErrForbidden
 	}
 	if req.Title != "" {
 		post.Title = req.Title
@@ -341,10 +336,10 @@ func (s *feedService) UpdatePost(userID uint, postID uint, req PostRequest) (*mo
 func (s *feedService) DeletePost(userID uint, postID uint) error {
 	post, err := s.postRepo.FindPostByID(postID)
 	if err != nil {
-		return errors.New("postingan tidak ditemukan")
+		return NotFoundError("postingan tidak ditemukan")
 	}
 	if !IsOwnerOrAdmin(s.userRepo, userID, post.UserID) {
-		return errors.New("akses ditolak")
+		return ErrForbidden
 	}
 	return s.postRepo.DeletePost(postID)
 }
@@ -419,10 +414,10 @@ func (s *feedService) UpdateComment(userID uint, commentID uint, req CommentRequ
 	}
 	comment, err := s.commentRepo.FindCommentByID(commentID)
 	if err != nil {
-		return nil, errors.New("komentar tidak ditemukan")
+		return nil, NotFoundError("komentar tidak ditemukan")
 	}
 	if !IsOwnerOrAdmin(s.userRepo, userID, comment.UserID) {
-		return nil, errors.New("akses ditolak")
+		return nil, ErrForbidden
 	}
 	comment.Content = req.Content
 	if err := s.commentRepo.UpdateComment(comment); err != nil {
@@ -434,10 +429,10 @@ func (s *feedService) UpdateComment(userID uint, commentID uint, req CommentRequ
 func (s *feedService) DeleteComment(userID uint, commentID uint) error {
 	comment, err := s.commentRepo.FindCommentByID(commentID)
 	if err != nil {
-		return errors.New("komentar tidak ditemukan")
+		return NotFoundError("komentar tidak ditemukan")
 	}
 	if !IsOwnerOrAdmin(s.userRepo, userID, comment.UserID) {
-		return errors.New("akses ditolak")
+		return ErrForbidden
 	}
 	return s.commentRepo.DeleteComment(commentID)
 }

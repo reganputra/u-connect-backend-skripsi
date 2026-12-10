@@ -4,6 +4,7 @@ import (
 	"strconv"
 
 	"github.com/gofiber/fiber/v2"
+	"github.com/reganputra/skripsi-backend/constant"
 	"github.com/reganputra/skripsi-backend/dto"
 	"github.com/reganputra/skripsi-backend/service"
 	"github.com/reganputra/skripsi-backend/utils"
@@ -99,18 +100,13 @@ func (ctrl *MentorController) ApproveRequest(c *fiber.Ctx) error {
 	if err != nil {
 		return utils.ErrorResponse(c, fiber.StatusUnauthorized, err.Error())
 	}
-	reqID, err := strconv.ParseUint(c.Params("id"), 10, 64)
-	if err != nil {
-		return utils.ErrorResponse(c, fiber.StatusBadRequest, "ID permintaan tidak valid")
+	reqID, ok := utils.MustParseIDParam(c, "id", "permintaan")
+	if !ok {
+		return nil
 	}
-	req, err := ctrl.mentorSvc.ApproveRequest(userID, uint(reqID))
+	req, err := ctrl.mentorSvc.ApproveRequest(userID, reqID)
 	if err != nil {
-		switch err.Error() {
-		case "akses ditolak":
-			return utils.ErrorResponse(c, fiber.StatusForbidden, err.Error())
-		default:
-			return utils.ErrorResponse(c, fiber.StatusBadRequest, err.Error())
-		}
+		return respondServiceError(c, err, fiber.StatusBadRequest)
 	}
 	return utils.SuccessResponse(c, fiber.StatusOK, req)
 }
@@ -130,12 +126,7 @@ func (ctrl *MentorController) RejectRequest(c *fiber.Ctx) error {
 
 	req, err := ctrl.mentorSvc.RejectRequest(userID, reqID, body.Reason)
 	if err != nil {
-		switch err.Error() {
-		case "akses ditolak":
-			return utils.ErrorResponse(c, fiber.StatusForbidden, err.Error())
-		default:
-			return utils.ErrorResponse(c, fiber.StatusBadRequest, err.Error())
-		}
+		return respondServiceError(c, err, fiber.StatusBadRequest)
 	}
 	return utils.SuccessResponse(c, fiber.StatusOK, req)
 }
@@ -168,14 +159,7 @@ func (ctrl *MentorController) EndMentorship(c *fiber.Ctx) error {
 
 	req, err := ctrl.mentorSvc.EndMentorship(userID, requestID, body.Reason)
 	if err != nil {
-		switch err.Error() {
-		case "permintaan tidak ditemukan":
-			return utils.ErrorResponse(c, fiber.StatusNotFound, err.Error())
-		case "akses ditolak":
-			return utils.ErrorResponse(c, fiber.StatusForbidden, err.Error())
-		default:
-			return utils.ErrorResponse(c, fiber.StatusBadRequest, err.Error())
-		}
+		return respondServiceError(c, err, fiber.StatusBadRequest)
 	}
 	return utils.SuccessResponse(c, fiber.StatusOK, req)
 }
@@ -252,10 +236,7 @@ func (ctrl *MentorController) UpdateSession(c *fiber.Ctx) error {
 	}
 	session, err := ctrl.mentorSvc.UpdateSession(userID, uint(sessionID), req)
 	if err != nil {
-		if err.Error() == "akses ditolak" {
-			return utils.ErrorResponse(c, fiber.StatusForbidden, err.Error())
-		}
-		return utils.ErrorResponse(c, fiber.StatusBadRequest, err.Error())
+		return respondServiceError(c, err, fiber.StatusBadRequest)
 	}
 	return utils.SuccessResponse(c, fiber.StatusOK, session)
 }
@@ -264,7 +245,7 @@ func (ctrl *MentorController) UpdateSession(c *fiber.Ctx) error {
 
 // GetMentors godoc — GET /api/mentors  (student only)
 func (ctrl *MentorController) GetMentors(c *fiber.Ctx) error {
-	page, limit := utils.ParsePagination(c, 10)
+	page, limit := utils.ParsePagination(c, constant.DefaultLimit)
 	search := c.Query("search", "")
 
 	mentors, total, err := ctrl.mentorSvc.GetAvailableMentors(page, limit, search)
@@ -302,10 +283,7 @@ func (ctrl *MentorController) RequestMentoring(c *fiber.Ctx) error {
 
 	mentorReq, err := ctrl.mentorSvc.RequestMentoring(studentID, uint(mentorUserID), req)
 	if err != nil {
-		if err.Error() == "anda sudah memiliki permintaan aktif atau sedang dibimbing oleh mentor ini" {
-			return utils.ErrorResponse(c, fiber.StatusConflict, err.Error())
-		}
-		return utils.ErrorResponse(c, fiber.StatusBadRequest, err.Error())
+		return respondServiceError(c, err, fiber.StatusBadRequest)
 	}
 	return utils.SuccessResponse(c, fiber.StatusCreated, mentorReq)
 }
@@ -362,14 +340,7 @@ func (ctrl *MentorController) WithdrawRequest(c *fiber.Ctx) error {
 
 	err = ctrl.mentorSvc.WithdrawRequest(studentID, reqID)
 	if err != nil {
-		switch err.Error() {
-		case "permintaan tidak ditemukan":
-			return utils.ErrorResponse(c, fiber.StatusNotFound, err.Error())
-		case "akses ditolak":
-			return utils.ErrorResponse(c, fiber.StatusForbidden, err.Error())
-		default:
-			return utils.ErrorResponse(c, fiber.StatusBadRequest, err.Error())
-		}
+		return respondServiceError(c, err, fiber.StatusBadRequest)
 	}
 
 	return utils.SuccessResponse(c, fiber.StatusOK, fiber.Map{"message": "permintaan mentoring berhasil ditarik"})

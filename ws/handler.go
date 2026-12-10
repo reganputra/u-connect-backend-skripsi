@@ -10,6 +10,7 @@ import (
 
 	fws "github.com/gofiber/contrib/websocket"
 	"github.com/gofiber/fiber/v2"
+	"github.com/reganputra/skripsi-backend/metrics"
 	"github.com/reganputra/skripsi-backend/repository"
 	"github.com/reganputra/skripsi-backend/service"
 	"github.com/reganputra/skripsi-backend/utils"
@@ -245,7 +246,7 @@ func WSHandler(hub *Hub, msgSvc service.MessageService, userRepo repository.User
 					incoming.ReceiverID,
 					"new_message",
 					"Pesan baru",
-					fmt.Sprintf("Pesan dari %s: %s", sender.Name, truncateText(incoming.Content, 40)),
+					fmt.Sprintf("Pesan dari %s: %s", sender.Name, service.TruncateText(incoming.Content, 40)),
 					"message",
 					msg.ID,
 					5*time.Minute,
@@ -266,20 +267,24 @@ func writeError(c *fws.Conn, msg string) {
 	_ = c.WriteMessage(fws.TextMessage, payload)
 }
 
-// sendError enqueues an error frame on the client's Send channel.
-// Safe to call concurrently with the write-pump goroutine.
+// sendError enqueues an error frame on the client's Send channel with a short
+// backpressure timeout, counting drops when the client cannot keep up (C-5).
 func sendError(client *Client, msg string) {
 	payload, _ := json.Marshal(OutgoingMsg{Type: "error", Message: msg})
 	select {
+	case <-client.Done:
+		return
 	case client.Send <- payload:
-	default: // drop silently if the buffer is full
+		return
+	default:
 	}
-}
 
-func truncateText(s string, max int) string {
-	runes := []rune(s)
-	if len(runes) <= max {
-		return s
+	timer := time.NewTimer(defaultSendTimeout)
+	defer timer.Stop()
+	select {
+	case <-client.Done:
+	case client.Send <- payload:
+	case <-timer.C:
+		metrics.WSDropped.IncReason("error_frame")
 	}
-	return string(runes[:max]) + "…"
 }

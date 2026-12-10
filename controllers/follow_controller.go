@@ -30,16 +30,7 @@ func (ctrl *FollowController) Follow(c *fiber.Ctx) error {
 	}
 
 	if err := ctrl.followSvc.Follow(callerID, uint(targetID), role); err != nil {
-		switch err.Error() {
-		case "anda sudah mengikuti pengguna ini":
-			return utils.ErrorResponse(c, fiber.StatusConflict, err.Error())
-		case "tidak dapat mengikuti diri sendiri":
-			return utils.ErrorResponse(c, fiber.StatusBadRequest, err.Error())
-		case "hanya student dan alumni yang dapat mengikuti pengguna":
-			return utils.ErrorResponse(c, fiber.StatusForbidden, err.Error())
-		default:
-			return utils.ErrorResponse(c, fiber.StatusInternalServerError, err.Error())
-		}
+		return respondServiceError(c, err, fiber.StatusInternalServerError)
 	}
 	return utils.SuccessResponse(c, fiber.StatusCreated, fiber.Map{"message": "berhasil mengikuti pengguna"})
 }

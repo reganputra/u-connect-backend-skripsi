@@ -10,6 +10,7 @@ import (
 	"github.com/reganputra/skripsi-backend/constant"
 	"github.com/reganputra/skripsi-backend/models"
 	"github.com/reganputra/skripsi-backend/repository"
+	"github.com/reganputra/skripsi-backend/utils"
 )
 
 // ─── Request / Response types ─────────────────────────────────────────────────
@@ -210,9 +211,9 @@ func (s *mentorService) ApproveRequest(mentorUserID, requestID uint) (*models.Me
 	if err != nil {
 		switch {
 		case errors.Is(err, repository.ErrRequestNotFound):
-			return nil, errors.New("permintaan tidak ditemukan")
+			return nil, NotFoundError("permintaan tidak ditemukan")
 		case errors.Is(err, repository.ErrRequestForbidden):
-			return nil, errors.New("akses ditolak")
+			return nil, ErrForbidden
 		case errors.Is(err, repository.ErrRequestAlreadyHandled):
 			return nil, errors.New("permintaan sudah diproses")
 		case errors.Is(err, repository.ErrStudentLimitReached):
@@ -243,10 +244,10 @@ func (s *mentorService) ApproveRequest(mentorUserID, requestID uint) (*models.Me
 func (s *mentorService) RejectRequest(mentorUserID, requestID uint, reason string) (*models.MentorRequest, error) {
 	req, err := s.requestRepo.FindByID(requestID)
 	if err != nil {
-		return nil, errors.New("permintaan tidak ditemukan")
+		return nil, NotFoundError("permintaan tidak ditemukan")
 	}
 	if req.MentorID != mentorUserID {
-		return nil, errors.New("akses ditolak")
+		return nil, ErrForbidden
 	}
 	if req.Status != constant.StatusPending {
 		return nil, errors.New("permintaan sudah diproses")
@@ -294,9 +295,9 @@ func (s *mentorService) EndMentorship(mentorUserID, requestID uint, reason *stri
 	if err != nil {
 		switch {
 		case errors.Is(err, repository.ErrRequestNotFound):
-			return nil, errors.New("permintaan tidak ditemukan")
+			return nil, NotFoundError("permintaan tidak ditemukan")
 		case errors.Is(err, repository.ErrRequestForbidden):
-			return nil, errors.New("akses ditolak")
+			return nil, ErrForbidden
 		case errors.Is(err, repository.ErrRequestAlreadyHandled):
 			return nil, errors.New("mentorship sudah tidak aktif")
 		default:
@@ -411,10 +412,10 @@ func (s *mentorService) GetMentorSessions(mentorUserID uint) ([]models.Mentoring
 func (s *mentorService) UpdateSession(mentorUserID, sessionID uint, req UpdateSessionRequest) (*models.MentoringSession, error) {
 	session, err := s.sessionRepo.FindByID(sessionID)
 	if err != nil {
-		return nil, errors.New("sesi tidak ditemukan")
+		return nil, NotFoundError("sesi tidak ditemukan")
 	}
 	if session.MentorID != mentorUserID {
-		return nil, errors.New("akses ditolak")
+		return nil, ErrForbidden
 	}
 	if session.Status == constant.StatusCompleted || session.Status == constant.StatusCancelled {
 		return nil, errors.New("status sesi sudah final")
@@ -460,19 +461,14 @@ func (s *mentorService) UpdateSession(mentorUserID, sessionID uint, req UpdateSe
 // ── Student-side ──────────────────────────────────────────────────────────────
 
 func (s *mentorService) GetAvailableMentors(page, limit int, search string) ([]models.UserProfile, int64, error) {
-	if page < 1 {
-		page = 1
-	}
-	if limit < 1 || limit > 50 {
-		limit = 10
-	}
+	page, limit = utils.NormalizePagination(page, limit)
 	return s.mentorRepo.FindMentors(page, limit, search)
 }
 
 func (s *mentorService) GetMentorDetail(mentorUserID uint) (*models.UserProfile, error) {
 	profile, err := s.mentorRepo.FindMentorProfileByUserID(mentorUserID)
 	if err != nil {
-		return nil, errors.New("mentor tidak ditemukan")
+		return nil, NotFoundError("mentor tidak ditemukan")
 	}
 	return profile, nil
 }
@@ -495,7 +491,7 @@ func (s *mentorService) RequestMentoring(studentUserID, mentorUserID uint, req M
 	// Duplicate pending/approved check
 	_, err = s.requestRepo.FindActiveDuplicate(studentUserID, mentorUserID)
 	if err == nil {
-		return nil, errors.New("anda sudah memiliki permintaan aktif atau sedang dibimbing oleh mentor ini")
+		return nil, ConflictError("anda sudah memiliki permintaan aktif atau sedang dibimbing oleh mentor ini")
 	}
 
 	// Student 2-mentor limit check
@@ -513,7 +509,7 @@ func (s *mentorService) RequestMentoring(studentUserID, mentorUserID uint, req M
 	}
 	if err := s.requestRepo.Create(mentorReq); err != nil {
 		if strings.Contains(strings.ToLower(err.Error()), "idx_active_request_pair") || strings.Contains(strings.ToLower(err.Error()), "duplicate key") {
-			return nil, errors.New("anda sudah memiliki permintaan aktif atau sedang dibimbing oleh mentor ini")
+			return nil, ConflictError("anda sudah memiliki permintaan aktif atau sedang dibimbing oleh mentor ini")
 		}
 		return nil, errors.New("gagal mengirim permintaan mentoring")
 	}
@@ -534,10 +530,10 @@ func (s *mentorService) RequestMentoring(studentUserID, mentorUserID uint, req M
 func (s *mentorService) WithdrawRequest(studentUserID, requestID uint) error {
 	req, err := s.requestRepo.FindByID(requestID)
 	if err != nil {
-		return errors.New("permintaan tidak ditemukan")
+		return NotFoundError("permintaan tidak ditemukan")
 	}
 	if req.StudentID != studentUserID {
-		return errors.New("akses ditolak")
+		return ErrForbidden
 	}
 	if req.Status != constant.StatusPending {
 		return errors.New("hanya permintaan pending yang bisa ditarik")

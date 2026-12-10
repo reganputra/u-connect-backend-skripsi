@@ -77,11 +77,11 @@ func (s *portfolioService) GetPublicPortfolioItems(userID uint) ([]models.Portfo
 func (s *portfolioService) UpdatePortfolioItem(userID uint, itemID uint, req PortfolioItemRequest) (*models.PortfolioItem, error) {
 	item, err := s.portfolioRepo.FindPortfolioItemByID(itemID)
 	if err != nil {
-		return nil, errors.New("item portofolio tidak ditemukan")
+		return nil, NotFoundError("item portofolio tidak ditemukan")
 	}
 
 	if item.UserID != userID {
-		return nil, errors.New("akses ditolak")
+		return nil, ErrForbidden
 	}
 
 	if req.Title != "" {
@@ -118,10 +118,10 @@ func (s *portfolioService) UpdatePortfolioItem(userID uint, itemID uint, req Por
 func (s *portfolioService) DeletePortfolioItem(userID uint, itemID uint) error {
 	item, err := s.portfolioRepo.FindPortfolioItemByID(itemID)
 	if err != nil {
-		return errors.New("item portofolio tidak ditemukan")
+		return NotFoundError("item portofolio tidak ditemukan")
 	}
 	if item.UserID != userID {
-		return errors.New("akses ditolak")
+		return ErrForbidden
 	}
 	return s.portfolioRepo.DeletePortfolioItem(itemID)
 }
@@ -129,10 +129,10 @@ func (s *portfolioService) DeletePortfolioItem(userID uint, itemID uint) error {
 func (s *portfolioService) UpdatePortfolioMedia(userID uint, itemID uint, mediaURL string) error {
 	item, err := s.portfolioRepo.FindPortfolioItemByID(itemID)
 	if err != nil {
-		return errors.New("item portofolio tidak ditemukan")
+		return NotFoundError("item portofolio tidak ditemukan")
 	}
 	if item.UserID != userID {
-		return errors.New("akses ditolak")
+		return ErrForbidden
 	}
 	item.MediaURL = &mediaURL
 	return s.portfolioRepo.UpdatePortfolioItem(item)

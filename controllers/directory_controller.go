@@ -2,6 +2,7 @@ package controllers
 
 import (
 	"github.com/gofiber/fiber/v2"
+	"github.com/reganputra/skripsi-backend/constant"
 	"github.com/reganputra/skripsi-backend/service"
 	"github.com/reganputra/skripsi-backend/utils"
 )
@@ -24,7 +25,7 @@ func (ctrl *DirectoryController) GetPublicProfile(c *fiber.Ctx) error {
 
 	profile, err := ctrl.profileSvc.GetPublicProfile(uint(userID))
 	if err != nil {
-		return utils.ErrorResponse(c, fiber.StatusNotFound, err.Error())
+		return respondServiceError(c, err, fiber.StatusNotFound)
 	}
 
 	return utils.SuccessResponse(c, fiber.StatusOK, profile)
@@ -47,7 +48,7 @@ func (ctrl *DirectoryController) GetPublicPortfolio(c *fiber.Ctx) error {
 
 // Mengembalikan daftar profil pengguna yang dipaginasi (mahasiswa + alumni).
 func (ctrl *DirectoryController) GetDirectory(c *fiber.Ctx) error {
-	page, limit := utils.ParsePagination(c, 20)
+	page, limit := utils.ParsePagination(c, constant.DefaultLimit)
 
 	profiles, total, err := ctrl.profileSvc.GetProfileDirectory(page, limit)
 	if err != nil {
@@ -64,19 +65,15 @@ func (ctrl *DirectoryController) SearchProfiles(c *fiber.Ctx) error {
 		return utils.ErrorResponse(c, fiber.StatusBadRequest, "parameter q (query) diperlukan")
 	}
 
-	page, limit := utils.ParsePagination(c, 20)
+	page, limit := utils.ParsePagination(c, constant.DefaultLimit)
 
 	profiles, total, err := ctrl.profileSvc.SearchProfiles(query, page, limit)
 	if err != nil {
 		return utils.ErrorResponse(c, fiber.StatusInternalServerError, err.Error())
 	}
 
-	return utils.SuccessResponse(c, fiber.StatusOK, fiber.Map{
-		"total": total,
-		"page":  page,
-		"limit": limit,
+	return utils.PaginatedResponseWithExtra(c, fiber.StatusOK, profiles, total, page, limit, fiber.Map{
 		"query": query,
-		"data":  profiles,
 	})
 }
 
@@ -87,18 +84,14 @@ func (ctrl *DirectoryController) GetProfilesByRole(c *fiber.Ctx) error {
 		return utils.ErrorResponse(c, fiber.StatusBadRequest, "peran harus student, alumni, atau partner")
 	}
 
-	page, limit := utils.ParsePagination(c, 20)
+	page, limit := utils.ParsePagination(c, constant.DefaultLimit)
 
 	profiles, total, err := ctrl.profileSvc.GetProfilesByRole(role, page, limit)
 	if err != nil {
 		return utils.ErrorResponse(c, fiber.StatusInternalServerError, err.Error())
 	}
 
-	return utils.SuccessResponse(c, fiber.StatusOK, fiber.Map{
-		"total": total,
-		"page":  page,
-		"limit": limit,
-		"role":  role,
-		"data":  profiles,
+	return utils.PaginatedResponseWithExtra(c, fiber.StatusOK, profiles, total, page, limit, fiber.Map{
+		"role": role,
 	})
 }

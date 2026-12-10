@@ -2,6 +2,7 @@ package controllers
 
 import (
 	"github.com/gofiber/fiber/v2"
+	"github.com/reganputra/skripsi-backend/constant"
 	"github.com/reganputra/skripsi-backend/dto"
 	"github.com/reganputra/skripsi-backend/service"
 	"github.com/reganputra/skripsi-backend/utils"
@@ -61,7 +62,7 @@ func (ctrl *FeedController) CreatePost(c *fiber.Ctx) error {
 }
 
 func (ctrl *FeedController) GetPosts(c *fiber.Ctx) error {
-	page, limit := utils.ParsePagination(c, 10)
+	page, limit := utils.ParsePagination(c, constant.DefaultLimit)
 
 	posts, total, err := ctrl.feedSvc.GetPosts(page, limit)
 	if err != nil {
@@ -120,10 +121,7 @@ func (ctrl *FeedController) UpdatePost(c *fiber.Ctx) error {
 	post, err := ctrl.feedSvc.UpdatePost(userID, postID, req)
 	if err != nil {
 		cleanupUploadedAssets(imageURLs...)
-		if err.Error() == "akses ditolak" {
-			return utils.ErrorResponse(c, fiber.StatusForbidden, err.Error())
-		}
-		return utils.ErrorResponse(c, fiber.StatusBadRequest, err.Error())
+		return respondServiceError(c, err, fiber.StatusBadRequest)
 	}
 	return utils.SuccessResponse(c, fiber.StatusOK, post)
 }
@@ -139,10 +137,7 @@ func (ctrl *FeedController) DeletePost(c *fiber.Ctx) error {
 		return nil
 	}
 	if err := ctrl.feedSvc.DeletePost(userID, postID); err != nil {
-		if err.Error() == "akses ditolak" {
-			return utils.ErrorResponse(c, fiber.StatusForbidden, err.Error())
-		}
-		return utils.ErrorResponse(c, fiber.StatusNotFound, err.Error())
+		return respondServiceError(c, err, fiber.StatusNotFound)
 	}
 	return utils.SuccessResponse(c, fiber.StatusOK, fiber.Map{"message": "postingan berhasil dihapus"})
 }
@@ -186,10 +181,7 @@ func (ctrl *FeedController) UpdateComment(c *fiber.Ctx) error {
 	}
 	comment, err := ctrl.feedSvc.UpdateComment(userID, commentID, req)
 	if err != nil {
-		if err.Error() == "akses ditolak" {
-			return utils.ErrorResponse(c, fiber.StatusForbidden, err.Error())
-		}
-		return utils.ErrorResponse(c, fiber.StatusBadRequest, err.Error())
+		return respondServiceError(c, err, fiber.StatusBadRequest)
 	}
 	return utils.SuccessResponse(c, fiber.StatusOK, comment)
 }
@@ -205,10 +197,7 @@ func (ctrl *FeedController) DeleteComment(c *fiber.Ctx) error {
 		return nil
 	}
 	if err := ctrl.feedSvc.DeleteComment(userID, commentID); err != nil {
-		if err.Error() == "akses ditolak" {
-			return utils.ErrorResponse(c, fiber.StatusForbidden, err.Error())
-		}
-		return utils.ErrorResponse(c, fiber.StatusNotFound, err.Error())
+		return respondServiceError(c, err, fiber.StatusNotFound)
 	}
 	return utils.SuccessResponse(c, fiber.StatusOK, fiber.Map{"message": "komentar berhasil dihapus"})
 }

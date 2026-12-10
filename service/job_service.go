@@ -133,7 +133,7 @@ func (s *jobService) syncJobOpeningState(job *models.Job) {
 
 func (s *jobService) CreateJob(userID uint, role string, req JobRequest) (*models.Job, error) {
 	if role != constant.RoleAlumni && role != constant.RolePartner {
-		return nil, errors.New("akses ditolak: hanya alumni atau partner yang dapat membuat lowongan")
+		return nil, ForbiddenError("akses ditolak: hanya alumni atau partner yang dapat membuat lowongan")
 	}
 	if req.Title == "" {
 		return nil, errors.New("judul wajib diisi")
@@ -184,17 +184,13 @@ func (s *jobService) CreateJob(userID uint, role string, req JobRequest) (*model
 }
 
 func (s *jobService) GetJobs(search, jobType, status string, page, limit int) ([]models.Job, int64, error) {
+	page, limit = utils.NormalizePagination(page, limit)
 	offset := (page - 1) * limit
 	return s.jobRepo.FindJobs(search, jobType, status, offset, limit)
 }
 
 func (s *jobService) GetMyOwnedJobs(userID uint, page, limit int) ([]models.Job, int64, error) {
-	if page < 1 {
-		page = 1
-	}
-	if limit < 1 || limit > 100 {
-		limit = 10
-	}
+	page, limit = utils.NormalizePagination(page, limit)
 
 	offset := (page - 1) * limit
 	return s.jobRepo.FindJobsByOwner(userID, offset, limit)
@@ -203,7 +199,7 @@ func (s *jobService) GetMyOwnedJobs(userID uint, page, limit int) ([]models.Job,
 func (s *jobService) GetJobByID(id uint) (*models.Job, error) {
 	job, err := s.jobRepo.FindJobByID(id)
 	if err != nil {
-		return nil, errors.New("lowongan tidak ditemukan")
+		return nil, NotFoundError("lowongan tidak ditemukan")
 	}
 	return job, nil
 }
@@ -211,10 +207,10 @@ func (s *jobService) GetJobByID(id uint) (*models.Job, error) {
 func (s *jobService) UpdateJob(userID, jobID uint, req JobRequest) (*models.Job, error) {
 	job, err := s.jobRepo.FindJobByID(jobID)
 	if err != nil {
-		return nil, errors.New("lowongan tidak ditemukan")
+		return nil, NotFoundError("lowongan tidak ditemukan")
 	}
 	if !IsOwnerOrAdmin(s.userRepo, userID, job.UserID) {
-		return nil, errors.New("akses ditolak")
+		return nil, ErrForbidden
 	}
 
 	user, err := s.userRepo.FindUserByID(userID)
@@ -273,10 +269,10 @@ func (s *jobService) UpdateJob(userID, jobID uint, req JobRequest) (*models.Job,
 func (s *jobService) DeleteJob(userID, jobID uint) error {
 	job, err := s.jobRepo.FindJobByID(jobID)
 	if err != nil {
-		return errors.New("lowongan tidak ditemukan")
+		return NotFoundError("lowongan tidak ditemukan")
 	}
 	if !IsOwnerOrAdmin(s.userRepo, userID, job.UserID) {
-		return errors.New("akses ditolak")
+		return ErrForbidden
 	}
 	if err := s.jobRepo.DeleteJob(jobID); err != nil {
 		return errors.New("gagal menghapus lowongan")
@@ -288,7 +284,7 @@ func (s *jobService) DeleteJob(userID, jobID uint) error {
 
 func (s *jobService) ApplyForJob(userID uint, role string, jobID uint, req JobApplicationRequest) (*models.JobApplication, error) {
 	if role != constant.RoleStudent && role != constant.RoleAlumni {
-		return nil, errors.New("akses ditolak: hanya student atau alumni yang dapat melamar")
+		return nil, ForbiddenError("akses ditolak: hanya student atau alumni yang dapat melamar")
 	}
 	if req.ResumeURL == "" {
 		return nil, errors.New("resume wajib diunggah")
@@ -296,7 +292,7 @@ func (s *jobService) ApplyForJob(userID uint, role string, jobID uint, req JobAp
 
 	job, err := s.jobRepo.FindJobByID(jobID)
 	if err != nil {
-		return nil, errors.New("lowongan tidak ditemukan")
+		return nil, NotFoundError("lowongan tidak ditemukan")
 	}
 	if job.Status != constant.StatusOpen {
 		return nil, errors.New("lowongan sudah tidak menerima lamaran")
@@ -325,12 +321,12 @@ func (s *jobService) ApplyForJob(userID uint, role string, jobID uint, req JobAp
 
 func (s *jobService) WithdrawApplication(userID uint, role string, jobID uint) error {
 	if role != constant.RoleStudent && role != constant.RoleAlumni {
-		return errors.New("akses ditolak: hanya student atau alumni yang dapat menarik lamaran")
+		return ForbiddenError("akses ditolak: hanya student atau alumni yang dapat menarik lamaran")
 	}
 
 	job, err := s.jobRepo.FindJobByID(jobID)
 	if err != nil {
-		return errors.New("lowongan tidak ditemukan")
+		return NotFoundError("lowongan tidak ditemukan")
 	}
 	if job.Status == constant.StatusFilled {
 		return errors.New("lamaran tidak dapat ditarik untuk lowongan yang sudah penuh")
@@ -338,7 +334,7 @@ func (s *jobService) WithdrawApplication(userID uint, role string, jobID uint) e
 
 	app, err := s.jobAppRepo.FindJobApplication(jobID, userID)
 	if err != nil || app == nil {
-		return errors.New("lamaran tidak ditemukan")
+		return NotFoundError("lamaran tidak ditemukan")
 	}
 	if app.Status != constant.StatusPending {
 		return errors.New("lamaran hanya bisa ditarik saat masih pending")
@@ -351,10 +347,10 @@ func (s *jobService) WithdrawApplication(userID uint, role string, jobID uint) e
 func (s *jobService) GetApplicants(userID, jobID uint) ([]models.JobApplication, error) {
 	job, err := s.jobRepo.FindJobByID(jobID)
 	if err != nil {
-		return nil, errors.New("lowongan tidak ditemukan")
+		return nil, NotFoundError("lowongan tidak ditemukan")
 	}
 	if !IsOwnerOrAdmin(s.userRepo, userID, job.UserID) {
-		return nil, errors.New("akses ditolak")
+		return nil, ErrForbidden
 	}
 	apps, err := s.jobAppRepo.FindApplicantsByJobID(jobID)
 	if err != nil {
@@ -400,11 +396,11 @@ func (s *jobService) UpdateApplicationStatus(userID, applicationID uint, status 
 
 	app, err := s.jobAppRepo.FindJobApplicationByID(applicationID)
 	if err != nil {
-		return nil, errors.New("lamaran tidak ditemukan")
+		return nil, NotFoundError("lamaran tidak ditemukan")
 	}
 
 	if !IsOwnerOrAdmin(s.userRepo, userID, app.Job.UserID) {
-		return nil, errors.New("akses ditolak")
+		return nil, ErrForbidden
 	}
 	if app.Status == constant.StatusWithdrawn {
 		return nil, errors.New("lamaran sudah ditarik")
@@ -415,7 +411,7 @@ func (s *jobService) UpdateApplicationStatus(userID, applicationID uint, status 
 	if status == constant.ApplicationStatusAccepted && previousStatus != constant.ApplicationStatusAccepted {
 		job, err := s.jobRepo.FindJobByID(app.JobID)
 		if err != nil {
-			return nil, errors.New("lowongan tidak ditemukan")
+			return nil, NotFoundError("lowongan tidak ditemukan")
 		}
 		if job.Openings <= 0 {
 			return nil, errors.New("lowongan sudah penuh")
@@ -431,7 +427,7 @@ func (s *jobService) UpdateApplicationStatus(userID, applicationID uint, status 
 	} else if previousStatus == constant.ApplicationStatusAccepted && status != constant.ApplicationStatusAccepted {
 		job, err := s.jobRepo.FindJobByID(app.JobID)
 		if err != nil {
-			return nil, errors.New("lowongan tidak ditemukan")
+			return nil, NotFoundError("lowongan tidak ditemukan")
 		}
 		job.Openings++
 		if job.Status == constant.StatusFilled && job.Openings > 0 {
