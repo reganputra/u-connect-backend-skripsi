@@ -1,12 +1,10 @@
 package controllers
 
 import (
-	"errors"
-	"strconv"
 	"time"
 
 	"github.com/gofiber/fiber/v2"
-	"github.com/reganputra/skripsi-backend/repository"
+	"github.com/reganputra/skripsi-backend/constant"
 	"github.com/reganputra/skripsi-backend/service"
 	"github.com/reganputra/skripsi-backend/utils"
 )
@@ -59,7 +57,7 @@ func (ctrl *EventController) CreateEvent(c *fiber.Ctx) error {
 }
 
 func (ctrl *EventController) GetEvents(c *fiber.Ctx) error {
-	page, limit := utils.ParsePagination(c, 10)
+	page, limit := utils.ParsePagination(c, constant.DefaultLimit)
 
 	events, total, err := ctrl.eventSvc.GetEvents(page, limit)
 	if err != nil {
@@ -73,7 +71,7 @@ func (ctrl *EventController) GetMyOwnedEvents(c *fiber.Ctx) error {
 	if err != nil {
 		return utils.ErrorResponse(c, fiber.StatusUnauthorized, err.Error())
 	}
-	page, limit := utils.ParsePagination(c, 10)
+	page, limit := utils.ParsePagination(c, constant.DefaultLimit)
 
 	events, total, err := ctrl.eventSvc.GetMyOwnedEvents(userID, page, limit)
 	if err != nil {
@@ -88,7 +86,7 @@ func (ctrl *EventController) GetMyRegisteredEvents(c *fiber.Ctx) error {
 	if err != nil {
 		return utils.ErrorResponse(c, fiber.StatusUnauthorized, err.Error())
 	}
-	page, limit := utils.ParsePagination(c, 10)
+	page, limit := utils.ParsePagination(c, constant.DefaultLimit)
 
 	events, total, err := ctrl.eventSvc.GetMyRegisteredEvents(userID, page, limit)
 	if err != nil {
@@ -136,13 +134,10 @@ func (ctrl *EventController) UpdateEvent(c *fiber.Ctx) error {
 		Status:      c.FormValue("status"),
 	}
 
-	event, err := ctrl.eventSvc.UpdateEvent(userID, uint(eventID), req)
+	event, err := ctrl.eventSvc.UpdateEvent(userID, eventID, req)
 	if err != nil {
 		cleanupUploadedAssets(photoURL)
-		if err.Error() == "akses ditolak" {
-			return utils.ErrorResponse(c, fiber.StatusForbidden, err.Error())
-		}
-		return utils.ErrorResponse(c, fiber.StatusBadRequest, err.Error())
+		return respondServiceError(c, err, fiber.StatusBadRequest)
 	}
 	return utils.SuccessResponse(c, fiber.StatusOK, event)
 }
@@ -152,15 +147,12 @@ func (ctrl *EventController) DeleteEvent(c *fiber.Ctx) error {
 	if err != nil {
 		return utils.ErrorResponse(c, fiber.StatusUnauthorized, err.Error())
 	}
-	eventID, err := strconv.ParseUint(c.Params("id"), 10, 64)
-	if err != nil {
-		return utils.ErrorResponse(c, fiber.StatusBadRequest, "ID acara tidak valid")
+	eventID, ok := utils.MustParseIDParam(c, "id", "acara")
+	if !ok {
+		return nil
 	}
-	if err := ctrl.eventSvc.DeleteEvent(userID, uint(eventID)); err != nil {
-		if err.Error() == "akses ditolak" {
-			return utils.ErrorResponse(c, fiber.StatusForbidden, err.Error())
-		}
-		return utils.ErrorResponse(c, fiber.StatusNotFound, err.Error())
+	if err := ctrl.eventSvc.DeleteEvent(userID, eventID); err != nil {
+		return respondServiceError(c, err, fiber.StatusNotFound)
 	}
 	return utils.SuccessResponse(c, fiber.StatusOK, fiber.Map{"message": "acara berhasil dihapus"})
 }
@@ -172,15 +164,15 @@ func (ctrl *EventController) RegisterForEvent(c *fiber.Ctx) error {
 	if err != nil {
 		return utils.ErrorResponse(c, fiber.StatusUnauthorized, err.Error())
 	}
-	eventID, err := strconv.ParseUint(c.Params("id"), 10, 64)
-	if err != nil {
-		return utils.ErrorResponse(c, fiber.StatusBadRequest, "ID acara tidak valid")
+	eventID, ok := utils.MustParseIDParam(c, "id", "acara")
+	if !ok {
+		return nil
 	}
-	if err := ctrl.eventSvc.RegisterForEvent(userID, uint(eventID)); err != nil {
-		if errors.Is(err, repository.ErrAlreadyRegistered) {
+	if err := ctrl.eventSvc.RegisterForEvent(userID, eventID); err != nil {
+		if mapServiceErrorStatus(err, 0) == fiber.StatusConflict {
 			return utils.ErrorResponse(c, fiber.StatusConflict, "sudah terdaftar untuk acara ini")
 		}
-		return utils.ErrorResponse(c, fiber.StatusBadRequest, err.Error())
+		return respondServiceError(c, err, fiber.StatusBadRequest)
 	}
 	return utils.SuccessResponse(c, fiber.StatusOK, fiber.Map{"message": "berhasil mendaftar"})
 }
@@ -190,24 +182,24 @@ func (ctrl *EventController) CancelRegistration(c *fiber.Ctx) error {
 	if err != nil {
 		return utils.ErrorResponse(c, fiber.StatusUnauthorized, err.Error())
 	}
-	eventID, err := strconv.ParseUint(c.Params("id"), 10, 64)
-	if err != nil {
-		return utils.ErrorResponse(c, fiber.StatusBadRequest, "ID acara tidak valid")
+	eventID, ok := utils.MustParseIDParam(c, "id", "acara")
+	if !ok {
+		return nil
 	}
-	if err := ctrl.eventSvc.CancelRegistration(userID, uint(eventID)); err != nil {
-		return utils.ErrorResponse(c, fiber.StatusBadRequest, err.Error())
+	if err := ctrl.eventSvc.CancelRegistration(userID, eventID); err != nil {
+		return respondServiceError(c, err, fiber.StatusBadRequest)
 	}
 	return utils.SuccessResponse(c, fiber.StatusOK, fiber.Map{"message": "pendaftaran berhasil dibatalkan"})
 }
 
 func (ctrl *EventController) GetParticipants(c *fiber.Ctx) error {
-	eventID, err := strconv.ParseUint(c.Params("id"), 10, 64)
-	if err != nil {
-		return utils.ErrorResponse(c, fiber.StatusBadRequest, "ID acara tidak valid")
+	eventID, ok := utils.MustParseIDParam(c, "id", "acara")
+	if !ok {
+		return nil
 	}
-	participants, err := ctrl.eventSvc.GetParticipants(uint(eventID))
+	participants, err := ctrl.eventSvc.GetParticipants(eventID)
 	if err != nil {
-		return utils.ErrorResponse(c, fiber.StatusNotFound, err.Error())
+		return respondServiceError(c, err, fiber.StatusNotFound)
 	}
 	return utils.SuccessResponse(c, fiber.StatusOK, participants)
 }
@@ -219,9 +211,9 @@ func (ctrl *EventController) AddAgenda(c *fiber.Ctx) error {
 	if err != nil {
 		return utils.ErrorResponse(c, fiber.StatusUnauthorized, err.Error())
 	}
-	eventID, err := strconv.ParseUint(c.Params("id"), 10, 64)
-	if err != nil {
-		return utils.ErrorResponse(c, fiber.StatusBadRequest, "ID acara tidak valid")
+	eventID, ok := utils.MustParseIDParam(c, "id", "acara")
+	if !ok {
+		return nil
 	}
 
 	req := service.EventAgendaRequest{}
@@ -229,12 +221,9 @@ func (ctrl *EventController) AddAgenda(c *fiber.Ctx) error {
 		return utils.ErrorResponse(c, fiber.StatusBadRequest, "isi permintaan tidak valid")
 	}
 
-	agenda, err := ctrl.eventSvc.AddAgenda(userID, uint(eventID), req)
+	agenda, err := ctrl.eventSvc.AddAgenda(userID, eventID, req)
 	if err != nil {
-		if err.Error() == "akses ditolak" {
-			return utils.ErrorResponse(c, fiber.StatusForbidden, err.Error())
-		}
-		return utils.ErrorResponse(c, fiber.StatusBadRequest, err.Error())
+		return respondServiceError(c, err, fiber.StatusBadRequest)
 	}
 	return utils.SuccessResponse(c, fiber.StatusCreated, agenda)
 }
@@ -244,9 +233,9 @@ func (ctrl *EventController) UpdateAgenda(c *fiber.Ctx) error {
 	if err != nil {
 		return utils.ErrorResponse(c, fiber.StatusUnauthorized, err.Error())
 	}
-	agendaID, err := strconv.ParseUint(c.Params("id"), 10, 64)
-	if err != nil {
-		return utils.ErrorResponse(c, fiber.StatusBadRequest, "ID agenda tidak valid")
+	agendaID, ok := utils.MustParseIDParam(c, "id", "agenda")
+	if !ok {
+		return nil
 	}
 
 	req := service.EventAgendaRequest{}
@@ -254,12 +243,9 @@ func (ctrl *EventController) UpdateAgenda(c *fiber.Ctx) error {
 		return utils.ErrorResponse(c, fiber.StatusBadRequest, "isi permintaan tidak valid")
 	}
 
-	agenda, err := ctrl.eventSvc.UpdateAgenda(userID, uint(agendaID), req)
+	agenda, err := ctrl.eventSvc.UpdateAgenda(userID, agendaID, req)
 	if err != nil {
-		if err.Error() == "akses ditolak" {
-			return utils.ErrorResponse(c, fiber.StatusForbidden, err.Error())
-		}
-		return utils.ErrorResponse(c, fiber.StatusBadRequest, err.Error())
+		return respondServiceError(c, err, fiber.StatusBadRequest)
 	}
 	return utils.SuccessResponse(c, fiber.StatusOK, agenda)
 }
@@ -269,15 +255,12 @@ func (ctrl *EventController) DeleteAgenda(c *fiber.Ctx) error {
 	if err != nil {
 		return utils.ErrorResponse(c, fiber.StatusUnauthorized, err.Error())
 	}
-	agendaID, err := strconv.ParseUint(c.Params("id"), 10, 64)
-	if err != nil {
-		return utils.ErrorResponse(c, fiber.StatusBadRequest, "ID agenda tidak valid")
+	agendaID, ok := utils.MustParseIDParam(c, "id", "agenda")
+	if !ok {
+		return nil
 	}
-	if err := ctrl.eventSvc.DeleteAgenda(userID, uint(agendaID)); err != nil {
-		if err.Error() == "akses ditolak" {
-			return utils.ErrorResponse(c, fiber.StatusForbidden, err.Error())
-		}
-		return utils.ErrorResponse(c, fiber.StatusNotFound, err.Error())
+	if err := ctrl.eventSvc.DeleteAgenda(userID, agendaID); err != nil {
+		return respondServiceError(c, err, fiber.StatusNotFound)
 	}
 	return utils.SuccessResponse(c, fiber.StatusOK, fiber.Map{"message": "item agenda berhasil dihapus"})
 }

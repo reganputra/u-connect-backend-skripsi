@@ -12,7 +12,9 @@ func SetupNotificationRoutes(app *fiber.App, ctrl *controllers.NotificationContr
 	// NOTE: /read-all must be registered before /:id/read to avoid Fiber
 	// interpreting "read-all" as an :id parameter.
 	notifs.Get("/", ctrl.GetMyNotifications)
+	// Fallback polling contract for offline / dropped WS notifications (C-5).
 	notifs.Get("/unread", ctrl.CountUnread)
+	notifs.Get("/unread-count", ctrl.CountUnread)
 	notifs.Patch("/read-all", ctrl.MarkAllAsRead)
 	notifs.Patch("/:id/read", ctrl.MarkAsRead)
 }

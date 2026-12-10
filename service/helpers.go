@@ -1,6 +1,7 @@
 package service
 
 import (
+	"github.com/golang-jwt/jwt/v5"
 	"github.com/reganputra/skripsi-backend/constant"
 	"github.com/reganputra/skripsi-backend/models"
 	"github.com/reganputra/skripsi-backend/repository"
@@ -42,8 +43,19 @@ func TruncateText(s string, max int) string {
 
 // IsOwnerOrAdmin reports whether userID is the content owner (ownerID) or has RoleAdmin.
 func IsOwnerOrAdmin(userRepo repository.UserRepository, userID, ownerID uint) bool {
+	return IsOwnerOrAdminClaims(nil, userRepo, userID, ownerID)
+}
+
+// IsOwnerOrAdminClaims checks whether userID equals ownerID or carries role=="admin"
+// in JWT claims, falling back to userRepo.FindUserByID only when the role claim is absent (M-1).
+func IsOwnerOrAdminClaims(claims jwt.MapClaims, userRepo repository.UserRepository, userID, ownerID uint) bool {
 	if userID == ownerID {
 		return true
+	}
+	if claims != nil {
+		if role, ok := claims["role"].(string); ok && role != "" {
+			return role == constant.RoleAdmin
+		}
 	}
 	if userRepo != nil {
 		user, err := userRepo.FindUserByID(userID)

@@ -20,11 +20,24 @@ type AdminRepository interface {
 	UpdateUserRole(userID uint, role string) error
 	BumpTokenVersion(userID uint) error
 
-	// Direct content deletion
+	// Direct content deletion & report target resolution (M-1)
 	DeletePost(id uint) error
 	DeleteGroup(id uint) error
 	DeleteEvent(id uint) error
 	DeleteJob(id uint) error
+	DeleteComment(id uint) error
+	DeleteGroupArticle(id uint) error
+	FindReportTarget(targetType string, targetID uint) (*ReportTargetMeta, error)
+}
+
+// ReportTargetMeta carries the lightweight projection used to render reported
+// items and notify content owners without leaking *gorm.DB into AdminService.
+type ReportTargetMeta struct {
+	ID       uint
+	Title    string
+	Content  string
+	ParentID uint // post_id for comment, group_id for group_article
+	OwnerID  uint
 }
 
 // AdminUserWithProfile is the flat DTO returned by the admin user list.
@@ -156,10 +169,19 @@ func (r *adminRepository) DeletePost(id uint) error {
 		if err := tx.Where("post_id = ?", id).Delete(&models.Reaction{}).Error; err != nil {
 			return err
 		}
+		if err := tx.Where("comment_id IN (SELECT id FROM comments WHERE post_id = ?)", id).Delete(&models.Reaction{}).Error; err != nil {
+			return err
+		}
 		if err := tx.Where("post_id = ?", id).Delete(&models.Vote{}).Error; err != nil {
 			return err
 		}
+		if err := tx.Where("comment_id IN (SELECT id FROM comments WHERE post_id = ?)", id).Delete(&models.Vote{}).Error; err != nil {
+			return err
+		}
 		if err := tx.Where("post_id = ?", id).Delete(&models.Comment{}).Error; err != nil {
+			return err
+		}
+		if err := tx.Where("post_id = ?", id).Delete(&models.PostImage{}).Error; err != nil {
 			return err
 		}
 		return tx.Delete(&models.Post{}, id).Error
@@ -177,6 +199,9 @@ func (r *adminRepository) DeleteGroup(id uint) error {
 		if err := tx.Where("article_id IN (SELECT id FROM group_articles WHERE group_id = ?)", id).Delete(&models.GroupComment{}).Error; err != nil {
 			return err
 		}
+		if err := tx.Where("article_id IN (SELECT id FROM group_articles WHERE group_id = ?)", id).Delete(&models.GroupArticleImage{}).Error; err != nil {
+			return err
+		}
 		if err := tx.Where("group_id = ?", id).Delete(&models.GroupArticle{}).Error; err != nil {
 			return err
 		}
@@ -185,6 +210,79 @@ func (r *adminRepository) DeleteGroup(id uint) error {
 		}
 		return tx.Delete(&models.Group{}, id).Error
 	})
+}
+
+func (r *adminRepository) DeleteComment(id uint) error {
+	return r.db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Where("comment_id = ?", id).Delete(&models.Reaction{}).Error; err != nil {
+			return err
+		}
+		if err := tx.Where("comment_id = ?", id).Delete(&models.Vote{}).Error; err != nil {
+			return err
+		}
+		return tx.Delete(&models.Comment{}, id).Error
+	})
+}
+
+func (r *adminRepository) DeleteGroupArticle(id uint) error {
+	return r.db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Where("article_id = ?", id).Delete(&models.GroupReaction{}).Error; err != nil {
+			return err
+		}
+		if err := tx.Where("comment_id IN (SELECT id FROM group_comments WHERE article_id = ?)", id).Delete(&models.GroupReaction{}).Error; err != nil {
+			return err
+		}
+		if err := tx.Where("article_id = ?", id).Delete(&models.GroupComment{}).Error; err != nil {
+			return err
+		}
+		if err := tx.Where("article_id = ?", id).Delete(&models.GroupArticleImage{}).Error; err != nil {
+			return err
+		}
+		return tx.Delete(&models.GroupArticle{}, id).Error
+	})
+}
+
+func (r *adminRepository) FindReportTarget(targetType string, targetID uint) (*ReportTargetMeta, error) {
+	switch targetType {
+	case "post":
+		var post models.Post
+		if err := r.db.Select("id", "title", "user_id").First(&post, targetID).Error; err != nil {
+			return nil, err
+		}
+		return &ReportTargetMeta{ID: post.ID, Title: post.Title, OwnerID: post.UserID}, nil
+	case "comment":
+		var comment models.Comment
+		if err := r.db.Select("id", "content", "post_id", "user_id").First(&comment, targetID).Error; err != nil {
+			return nil, err
+		}
+		return &ReportTargetMeta{ID: comment.ID, Content: comment.Content, ParentID: comment.PostID, OwnerID: comment.UserID}, nil
+	case "group":
+		var group models.Group
+		if err := r.db.Select("id", "title", "owner_id").First(&group, targetID).Error; err != nil {
+			return nil, err
+		}
+		return &ReportTargetMeta{ID: group.ID, Title: group.Title, OwnerID: group.OwnerID}, nil
+	case "group_article":
+		var article models.GroupArticle
+		if err := r.db.Select("id", "title", "group_id", "user_id").First(&article, targetID).Error; err != nil {
+			return nil, err
+		}
+		return &ReportTargetMeta{ID: article.ID, Title: article.Title, ParentID: article.GroupID, OwnerID: article.UserID}, nil
+	case "event":
+		var event models.Event
+		if err := r.db.Select("id", "title", "user_id").First(&event, targetID).Error; err != nil {
+			return nil, err
+		}
+		return &ReportTargetMeta{ID: event.ID, Title: event.Title, OwnerID: event.UserID}, nil
+	case "job":
+		var job models.Job
+		if err := r.db.Select("id", "title", "user_id").First(&job, targetID).Error; err != nil {
+			return nil, err
+		}
+		return &ReportTargetMeta{ID: job.ID, Title: job.Title, OwnerID: job.UserID}, nil
+	default:
+		return nil, gorm.ErrRecordNotFound
+	}
 }
 
 func (r *adminRepository) DeleteEvent(id uint) error {

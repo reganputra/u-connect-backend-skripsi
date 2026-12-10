@@ -10,9 +10,13 @@ import (
 
 	fws "github.com/gofiber/contrib/websocket"
 	"github.com/redis/go-redis/v9"
+	"github.com/reganputra/skripsi-backend/metrics"
 )
 
-const deliveryChannel = "uconnect:ws:delivery:v1"
+const (
+	deliveryChannel    = "uconnect:ws:delivery:v1"
+	defaultSendTimeout = 50 * time.Millisecond
+)
 
 type OutgoingMsg struct {
 	Type    string `json:"type"`
@@ -45,11 +49,33 @@ type Hub struct {
 	subscription *redis.PubSub
 	cancel       context.CancelFunc
 	workers      sync.WaitGroup
+	sendTimeout  time.Duration
 }
 
 // NewHub explicitly selects local-only (single replica) mode.
 func NewHub() *Hub {
-	return &Hub{clients: make(map[uint]*Client), Register: make(chan *Client, 16), Unregister: make(chan *Client, 16), quit: make(chan struct{})}
+	return &Hub{
+		clients:     make(map[uint]*Client),
+		Register:    make(chan *Client, 16),
+		Unregister:  make(chan *Client, 16),
+		quit:        make(chan struct{}),
+		sendTimeout: defaultSendTimeout,
+	}
+}
+
+// SetSendTimeout configures how long sendLocal blocks on a full client buffer
+// before dropping the frame and incrementing dropped_ws_total (C-5).
+func (h *Hub) SetSendTimeout(d time.Duration) {
+	h.mu.Lock()
+	h.sendTimeout = d
+	h.mu.Unlock()
+}
+
+// ClientCount returns the number of locally connected WebSocket clients.
+func (h *Hub) ClientCount() int {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	return len(h.clients)
 }
 
 // NewRedisHub waits for the subscription acknowledgement before allowing sends.
@@ -166,25 +192,46 @@ func (h *Hub) SendToUser(userID uint, payload []byte) bool {
 		err = h.redis.Publish(ctx, deliveryChannel, data).Err()
 	}
 	if err != nil {
+		metrics.WSPublishFailed.Inc()
 		slog.Error("publish WebSocket delivery", "user_id", userID, "error", err)
 		return false
 	}
+	metrics.WSPublished.Inc()
 	return true
 }
 
 func (h *Hub) sendLocal(userID uint, payload []byte) bool {
 	h.mu.RLock()
-	defer h.mu.RUnlock()
 	client := h.clients[userID]
+	timeout := h.sendTimeout
+	h.mu.RUnlock()
 	if client == nil {
 		return false
 	}
+
+	// Fast path: non-blocking send when buffer has room.
 	select {
 	case <-client.Done:
 		return false
 	case client.Send <- payload:
 		return true
 	default:
+	}
+
+	if timeout <= 0 {
+		metrics.WSDropped.IncReason("slow_client")
+		return false
+	}
+
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	select {
+	case <-client.Done:
+		return false
+	case client.Send <- payload:
+		return true
+	case <-timer.C:
+		metrics.WSDropped.IncReason("slow_client")
 		return false
 	}
 }

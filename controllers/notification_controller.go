@@ -1,12 +1,11 @@
 package controllers
 
 import (
-	"errors"
-
 	"github.com/gofiber/fiber/v2"
+	"github.com/reganputra/skripsi-backend/constant"
+	"github.com/reganputra/skripsi-backend/repository"
 	"github.com/reganputra/skripsi-backend/service"
 	"github.com/reganputra/skripsi-backend/utils"
-	"gorm.io/gorm"
 )
 
 type NotificationController struct {
@@ -23,16 +22,13 @@ func (ctrl *NotificationController) GetMyNotifications(c *fiber.Ctx) error {
 	if err != nil {
 		return utils.ErrorResponse(c, fiber.StatusUnauthorized, err.Error())
 	}
-	page, limit := utils.ParsePagination(c, 20)
+	page, limit := utils.ParsePagination(c, constant.DefaultLimit)
 
 	notifs, total, err := ctrl.notifSvc.GetMyNotifications(userID, page, limit)
 	if err != nil {
 		return utils.ErrorResponse(c, fiber.StatusInternalServerError, err.Error())
 	}
-	return utils.SuccessResponse(c, fiber.StatusOK, fiber.Map{
-		"total":         total,
-		"page":          page,
-		"limit":         limit,
+	return utils.PaginatedResponseWithExtra(c, fiber.StatusOK, notifs, total, page, limit, fiber.Map{
 		"notifications": notifs,
 	})
 }
@@ -61,10 +57,10 @@ func (ctrl *NotificationController) MarkAsRead(c *fiber.Ctx) error {
 		return nil
 	}
 	if err := ctrl.notifSvc.MarkAsRead(uint(notifID), userID); err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
+		if repository.IsNotFound(err) {
 			return utils.ErrorResponse(c, fiber.StatusNotFound, "notifikasi tidak ditemukan")
 		}
-		return utils.ErrorResponse(c, fiber.StatusInternalServerError, err.Error())
+		return respondServiceError(c, err, fiber.StatusInternalServerError)
 	}
 	return utils.SuccessResponse(c, fiber.StatusOK, fiber.Map{"message": "notifikasi berhasil ditandai sudah dibaca"})
 }

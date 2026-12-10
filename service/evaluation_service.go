@@ -9,7 +9,6 @@ import (
 
 	"github.com/reganputra/skripsi-backend/repository"
 	"github.com/reganputra/skripsi-backend/utils"
-	"gorm.io/gorm"
 )
 
 // ─── DTOs ─────────────────────────────────────────────────────────────────────
@@ -164,19 +163,33 @@ type EvaluationService interface {
 type evaluationService struct {
 	requestRepo repository.MentorRequestRepository
 	mentorSvc   MentorService
-	db          *gorm.DB
+	userRepo    repository.UserRepository
+	profileRepo repository.ProfileRepository
 }
 
 func NewEvaluationService(
 	requestRepo repository.MentorRequestRepository,
 	mentorSvc MentorService,
-	db *gorm.DB,
+	userRepo repository.UserRepository,
+	profileRepo repository.ProfileRepository,
 ) EvaluationService {
 	return &evaluationService{
 		requestRepo: requestRepo,
 		mentorSvc:   mentorSvc,
-		db:          db,
+		userRepo:    userRepo,
+		profileRepo: profileRepo,
 	}
+}
+
+func (s *evaluationService) lookupUserNames(ids []uint) map[uint]string {
+	if s.userRepo == nil || len(ids) == 0 {
+		return map[uint]string{}
+	}
+	names, err := s.userRepo.FindUserNamesByIDs(ids)
+	if err != nil || names == nil {
+		return map[uint]string{}
+	}
+	return names
 }
 
 func (s *evaluationService) EvaluateCBF(topN int, studentIDs []uint) (*MAPResult, error) {
@@ -220,16 +233,7 @@ func (s *evaluationService) EvaluateCBF(topN int, studentIDs []uint) (*MAPResult
 	for sid := range gtMap {
 		idsForQuery = append(idsForQuery, sid)
 	}
-	type nameRow struct {
-		ID   uint
-		Name string
-	}
-	var nameRows []nameRow
-	s.db.Table("users").Select("id, name").Where("id IN ?", idsForQuery).Scan(&nameRows)
-	nameMap := make(map[uint]string, len(nameRows))
-	for _, r := range nameRows {
-		nameMap[r.ID] = r.Name
-	}
+	nameMap := s.lookupUserNames(idsForQuery)
 
 	// ── Step 2b: Fetch total active mentor count for Recommendation Coverage ──
 	_, totalMentors, _ := s.mentorSvc.GetAvailableMentors(1, 1, "")
@@ -419,16 +423,7 @@ func (s *evaluationService) EvaluateCBFWithoutLemmatizer(topN int, studentIDs []
 	for sid := range gtMap {
 		idsForQuery = append(idsForQuery, sid)
 	}
-	type nameRow struct {
-		ID   uint
-		Name string
-	}
-	var nameRows []nameRow
-	s.db.Table("users").Select("id, name").Where("id IN ?", idsForQuery).Scan(&nameRows)
-	nameMap := make(map[uint]string, len(nameRows))
-	for _, r := range nameRows {
-		nameMap[r.ID] = r.Name
-	}
+	nameMap := s.lookupUserNames(idsForQuery)
 
 	_, totalMentors, _ := s.mentorSvc.GetAvailableMentors(1, 1, "")
 
@@ -600,16 +595,7 @@ func (s *evaluationService) EvaluateCBFMRR(topN int, studentIDs []uint) (*MRRRes
 	for sid := range gtMap {
 		idsForQuery = append(idsForQuery, sid)
 	}
-	type nameRow struct {
-		ID   uint
-		Name string
-	}
-	var nameRows []nameRow
-	s.db.Table("users").Select("id, name").Where("id IN ?", idsForQuery).Scan(&nameRows)
-	nameMap := make(map[uint]string, len(nameRows))
-	for _, r := range nameRows {
-		nameMap[r.ID] = r.Name
-	}
+	nameMap := s.lookupUserNames(idsForQuery)
 
 	_, totalMentors, _ := s.mentorSvc.GetAvailableMentors(1, 1, "")
 
@@ -752,16 +738,7 @@ func (s *evaluationService) EvaluateCBFMRRWithoutLemmatizer(topN int, studentIDs
 	for sid := range gtMap {
 		idsForQuery = append(idsForQuery, sid)
 	}
-	type nameRow struct {
-		ID   uint
-		Name string
-	}
-	var nameRows []nameRow
-	s.db.Table("users").Select("id, name").Where("id IN ?", idsForQuery).Scan(&nameRows)
-	nameMap := make(map[uint]string, len(nameRows))
-	for _, r := range nameRows {
-		nameMap[r.ID] = r.Name
-	}
+	nameMap := s.lookupUserNames(idsForQuery)
 
 	_, totalMentors, _ := s.mentorSvc.GetAvailableMentors(1, 1, "")
 
@@ -989,17 +966,11 @@ func (s *evaluationService) ExplainCBF(studentID, mentorID uint, customQuery str
 	// ── Step 1: Dapatkan Kueri Teks ──────────────────────────────────────────
 	queryText := strings.TrimSpace(customQuery)
 	if queryText == "" {
-		var prof struct {
-			Bio             *string
-			Skills          *string
-			Interests       *string
-			CareerInterests *string
-			Position        *string
-			IndustryName    *string
-			IndustryType    *string
+		if s.profileRepo == nil {
+			return nil, fmt.Errorf("profil mahasiswa tidak ditemukan")
 		}
-		err := s.db.Table("user_profiles").Where("user_id = ? AND deleted_at IS NULL", studentID).First(&prof).Error
-		if err != nil {
+		prof, err := s.profileRepo.FindProfileByUserID(studentID)
+		if err != nil || prof == nil {
 			return nil, fmt.Errorf("profil mahasiswa tidak ditemukan: %w", err)
 		}
 		parts := []string{}
@@ -1180,8 +1151,7 @@ func (s *evaluationService) ExplainCBF(studentID, mentorID uint, customQuery str
 		return matchingTerms[i].Product > matchingTerms[j].Product
 	})
 
-	var studentName string
-	s.db.Table("users").Select("name").Where("id = ?", studentID).Scan(&studentName)
+	studentName := s.lookupUserNames([]uint{studentID})[studentID]
 	if studentName == "" {
 		studentName = fmt.Sprintf("Student #%d", studentID)
 	}

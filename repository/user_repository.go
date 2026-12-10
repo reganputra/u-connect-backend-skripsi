@@ -22,6 +22,9 @@ type UserRepository interface {
 	BumpTokenVersion(userID uint) error
 	CompareAndSwapTokenVersion(userID uint, expected int) error
 	GetTokenVersion(userID uint) (int, error)
+	// M-1 / C-5: batch lookups for broadcasts & evaluation
+	FindActiveUserIDs(role string) ([]uint, error)
+	FindUserNamesByIDs(ids []uint) (map[uint]string, error)
 }
 
 type userRepository struct {
@@ -116,4 +119,35 @@ func (r *userRepository) GetTokenVersion(userID uint) (int, error) {
 func (r *userRepository) ResetPasswordAndClearAttempts(userID uint, hashedPassword string) error {
 	return r.db.Model(&models.User{}).Where("id = ?", userID).
 		Updates(map[string]interface{}{"password": hashedPassword, "reset_attempts": 0, "reset_locked_at": nil, "token_version": gorm.Expr("token_version + 1")}).Error
+}
+
+func (r *userRepository) FindActiveUserIDs(role string) ([]uint, error) {
+	var ids []uint
+	q := r.db.Model(&models.User{}).Where("is_active = ?", true)
+	if role != "" && role != "all" {
+		q = q.Where("role = ?", role)
+	}
+	if err := q.Pluck("id", &ids).Error; err != nil {
+		return nil, err
+	}
+	return ids, nil
+}
+
+func (r *userRepository) FindUserNamesByIDs(ids []uint) (map[uint]string, error) {
+	if len(ids) == 0 {
+		return map[uint]string{}, nil
+	}
+	type nameRow struct {
+		ID   uint
+		Name string
+	}
+	var rows []nameRow
+	if err := r.db.Model(&models.User{}).Select("id, name").Where("id IN ?", ids).Scan(&rows).Error; err != nil {
+		return nil, err
+	}
+	result := make(map[uint]string, len(rows))
+	for _, row := range rows {
+		result[row.ID] = row.Name
+	}
+	return result, nil
 }

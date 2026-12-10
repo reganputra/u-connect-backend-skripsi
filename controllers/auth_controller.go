@@ -176,13 +176,13 @@ func (ctrl *AuthController) ForgotPassword(c *fiber.Ctx) error {
 }
 
 func (ctrl *AuthController) UnlockUserReset(c *fiber.Ctx) error {
-	id, err := strconv.ParseUint(c.Params("id"), 10, 64)
-	if err != nil {
-		return utils.ErrorResponse(c, fiber.StatusBadRequest, "id tidak valid")
+	id, ok := utils.MustParseIDParam(c, "id", "pengguna")
+	if !ok {
+		return nil
 	}
 
-	if err := ctrl.authSvc.UnlockUserReset(uint(id)); err != nil {
-		return utils.ErrorResponse(c, fiber.StatusBadRequest, err.Error())
+	if err := ctrl.authSvc.UnlockUserReset(id); err != nil {
+		return respondServiceError(c, err, fiber.StatusBadRequest)
 	}
 
 	return utils.SuccessResponse(c, fiber.StatusOK, fiber.Map{

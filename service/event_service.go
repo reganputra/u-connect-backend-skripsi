@@ -7,6 +7,7 @@ import (
 	"github.com/reganputra/skripsi-backend/constant"
 	"github.com/reganputra/skripsi-backend/models"
 	"github.com/reganputra/skripsi-backend/repository"
+	"github.com/reganputra/skripsi-backend/utils"
 )
 
 var validEventStatuses = constant.EventStatuses
@@ -182,6 +183,7 @@ func (s *eventService) GetEvents(page, limit int) ([]models.Event, int64, error)
 	if err := s.syncPastEventStatuses(); err != nil {
 		return nil, 0, errors.New("gagal memperbarui status acara")
 	}
+	page, limit = utils.NormalizePagination(page, limit)
 	offset := (page - 1) * limit
 	events, total, err := s.eventRepo.FindEvents(offset, limit)
 	if err != nil {
@@ -199,12 +201,7 @@ func (s *eventService) GetMyOwnedEvents(userID uint, page, limit int) ([]models.
 	if err := s.syncPastEventStatuses(); err != nil {
 		return nil, 0, errors.New("gagal memperbarui status acara")
 	}
-	if page < 1 {
-		page = 1
-	}
-	if limit < 1 || limit > 100 {
-		limit = 10
-	}
+	page, limit = utils.NormalizePagination(page, limit)
 
 	offset := (page - 1) * limit
 	events, total, err := s.eventRepo.FindEventsByOwner(userID, offset, limit)
@@ -223,12 +220,7 @@ func (s *eventService) GetMyRegisteredEvents(userID uint, page, limit int) ([]mo
 	if err := s.syncPastEventStatuses(); err != nil {
 		return nil, 0, errors.New("gagal memperbarui status acara")
 	}
-	if page < 1 {
-		page = 1
-	}
-	if limit < 1 || limit > 100 {
-		limit = 10
-	}
+	page, limit = utils.NormalizePagination(page, limit)
 
 	offset := (page - 1) * limit
 	events, total, err := s.regRepo.FindRegisteredEventsByUser(userID, offset, limit)
@@ -249,7 +241,7 @@ func (s *eventService) GetEventByID(id uint) (*models.Event, error) {
 	}
 	event, err := s.eventRepo.FindEventByID(id)
 	if err != nil {
-		return nil, errors.New("acara tidak ditemukan")
+		return nil, NotFoundError("acara tidak ditemukan")
 	}
 
 	if err := s.attachEventRegistrationStats(event); err != nil {
@@ -263,10 +255,10 @@ func (s *eventService) GetEventByID(id uint) (*models.Event, error) {
 func (s *eventService) UpdateEvent(userID, eventID uint, req EventRequest) (*models.Event, error) {
 	event, err := s.eventRepo.FindEventByID(eventID)
 	if err != nil {
-		return nil, errors.New("acara tidak ditemukan")
+		return nil, NotFoundError("acara tidak ditemukan")
 	}
 	if !IsOwnerOrAdmin(s.userRepo, userID, event.UserID) {
-		return nil, errors.New("akses ditolak")
+		return nil, ErrForbidden
 	}
 
 	if req.Title != "" {
@@ -317,10 +309,10 @@ func (s *eventService) UpdateEvent(userID, eventID uint, req EventRequest) (*mod
 func (s *eventService) DeleteEvent(userID, eventID uint) error {
 	event, err := s.eventRepo.FindEventByID(eventID)
 	if err != nil {
-		return errors.New("acara tidak ditemukan")
+		return NotFoundError("acara tidak ditemukan")
 	}
 	if !IsOwnerOrAdmin(s.userRepo, userID, event.UserID) {
-		return errors.New("akses ditolak")
+		return ErrForbidden
 	}
 	return s.eventRepo.DeleteEvent(eventID)
 }
@@ -333,7 +325,7 @@ func (s *eventService) RegisterForEvent(userID, eventID uint) error {
 	}
 	event, err := s.eventRepo.FindEventByID(eventID)
 	if err != nil {
-		return errors.New("acara tidak ditemukan")
+		return NotFoundError("acara tidak ditemukan")
 	}
 
 	if event.Status == constant.StatusCompleted || event.Status == constant.StatusCancelled {
@@ -368,7 +360,7 @@ func (s *eventService) RegisterForEvent(userID, eventID uint) error {
 func (s *eventService) CancelRegistration(userID, eventID uint) error {
 	_, err := s.eventRepo.FindEventByID(eventID)
 	if err != nil {
-		return errors.New("acara tidak ditemukan")
+		return NotFoundError("acara tidak ditemukan")
 	}
 
 	existing, err := s.regRepo.FindEventRegistration(eventID, userID)
@@ -382,7 +374,7 @@ func (s *eventService) CancelRegistration(userID, eventID uint) error {
 func (s *eventService) GetParticipants(eventID uint) ([]models.EventRegistration, error) {
 	_, err := s.eventRepo.FindEventByID(eventID)
 	if err != nil {
-		return nil, errors.New("acara tidak ditemukan")
+		return nil, NotFoundError("acara tidak ditemukan")
 	}
 	regs, err := s.regRepo.FindEventParticipants(eventID)
 	if err != nil {
@@ -401,10 +393,10 @@ func (s *eventService) AddAgenda(userID, eventID uint, req EventAgendaRequest) (
 
 	event, err := s.eventRepo.FindEventByID(eventID)
 	if err != nil {
-		return nil, errors.New("acara tidak ditemukan")
+		return nil, NotFoundError("acara tidak ditemukan")
 	}
 	if !IsOwnerOrAdmin(s.userRepo, userID, event.UserID) {
-		return nil, errors.New("akses ditolak")
+		return nil, ErrForbidden
 	}
 
 	agenda := &models.EventAgenda{
@@ -421,15 +413,15 @@ func (s *eventService) AddAgenda(userID, eventID uint, req EventAgendaRequest) (
 func (s *eventService) UpdateAgenda(userID, agendaID uint, req EventAgendaRequest) (*models.EventAgenda, error) {
 	agenda, err := s.agendaRepo.FindEventAgendaByID(agendaID)
 	if err != nil {
-		return nil, errors.New("item agenda tidak ditemukan")
+		return nil, NotFoundError("item agenda tidak ditemukan")
 	}
 
 	event, err := s.eventRepo.FindEventByID(agenda.EventID)
 	if err != nil {
-		return nil, errors.New("acara tidak ditemukan")
+		return nil, NotFoundError("acara tidak ditemukan")
 	}
 	if !IsOwnerOrAdmin(s.userRepo, userID, event.UserID) {
-		return nil, errors.New("akses ditolak")
+		return nil, ErrForbidden
 	}
 
 	if req.Description != "" {
@@ -448,15 +440,15 @@ func (s *eventService) UpdateAgenda(userID, agendaID uint, req EventAgendaReques
 func (s *eventService) DeleteAgenda(userID, agendaID uint) error {
 	agenda, err := s.agendaRepo.FindEventAgendaByID(agendaID)
 	if err != nil {
-		return errors.New("item agenda tidak ditemukan")
+		return NotFoundError("item agenda tidak ditemukan")
 	}
 
 	event, err := s.eventRepo.FindEventByID(agenda.EventID)
 	if err != nil {
-		return errors.New("acara tidak ditemukan")
+		return NotFoundError("acara tidak ditemukan")
 	}
 	if !IsOwnerOrAdmin(s.userRepo, userID, event.UserID) {
-		return errors.New("akses ditolak")
+		return ErrForbidden
 	}
 
 	return s.agendaRepo.DeleteEventAgenda(agendaID)

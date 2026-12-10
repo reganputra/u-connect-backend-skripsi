@@ -3,12 +3,15 @@ package service
 import (
 	"errors"
 	"fmt"
+	"sync"
 	"time"
 
 	"github.com/reganputra/skripsi-backend/models"
 	"github.com/reganputra/skripsi-backend/repository"
-	"gorm.io/gorm"
 )
+
+// AnnouncementBroadcastWorkers caps concurrent broadcast fan-out workers (C-5: <= 64).
+const AnnouncementBroadcastWorkers = 16
 
 type CreateAnnouncementRequest struct {
 	Title      string     `json:"title"`
@@ -33,7 +36,7 @@ type announcementService struct {
 	userRepo repository.UserRepository
 	notifSvc NotificationService
 	adminSvc AdminService
-	db       *gorm.DB
+	sem      chan struct{}
 }
 
 func NewAnnouncementService(
@@ -41,14 +44,13 @@ func NewAnnouncementService(
 	userRepo repository.UserRepository,
 	notifSvc NotificationService,
 	adminSvc AdminService,
-	db *gorm.DB,
 ) AnnouncementService {
 	return &announcementService{
 		repo:     repo,
 		userRepo: userRepo,
 		notifSvc: notifSvc,
 		adminSvc: adminSvc,
-		db:       db,
+		sem:      make(chan struct{}, AnnouncementBroadcastWorkers),
 	}
 }
 
@@ -82,31 +84,44 @@ func (s *announcementService) CreateBroadcast(adminID uint, req CreateAnnounceme
 		return nil, errors.New("gagal membuat pengumuman")
 	}
 
-	// Async: Bulk notify target users & log audit
-	go func() {
-		var targetUsers []models.User
-		query := s.db.Where("is_active = true")
-		if targetRole != "all" {
-			query = query.Where("role = ?", targetRole)
-		}
-		if err := query.Select("id").Find(&targetUsers).Error; err == nil {
-			for _, u := range targetUsers {
-				_ = s.notifSvc.Notify(
-					u.ID,
-					"broadcast",
-					a.Title,
-					a.Message,
-					"announcement",
-					a.ID,
-				)
-			}
-		}
-
-		detail := fmt.Sprintf("Membuat pengumuman broadcast ID %d (Judul: '%s', Target: %s, Prioritas: %s, Banner: %v)", a.ID, a.Title, a.TargetRole, a.Priority, a.IsBanner)
-		_ = s.adminSvc.RecordActivityLog(adminID, "CREATE_BROADCAST", "announcement", a.ID, &detail, &ip, &userAgent)
-	}()
+	// Async: Bulk notify target users via bounded worker pool (C-5) & log audit
+	go s.broadcastNotifications(adminID, a, targetRole, ip, userAgent)
 
 	return a, nil
+}
+
+func (s *announcementService) broadcastNotifications(adminID uint, a *models.Announcement, targetRole, ip, userAgent string) {
+	if s.userRepo != nil && s.notifSvc != nil {
+		if userIDs, err := s.userRepo.FindActiveUserIDs(targetRole); err == nil && len(userIDs) > 0 {
+			workers := AnnouncementBroadcastWorkers
+			if len(userIDs) < workers {
+				workers = len(userIDs)
+			}
+			uidCh := make(chan uint, workers*2)
+			var wg sync.WaitGroup
+			for i := 0; i < workers; i++ {
+				wg.Add(1)
+				go func() {
+					defer wg.Done()
+					for uid := range uidCh {
+						s.sem <- struct{}{}
+						_ = s.notifSvc.Notify(uid, "broadcast", a.Title, a.Message, "announcement", a.ID)
+						<-s.sem
+					}
+				}()
+			}
+			for _, uid := range userIDs {
+				uidCh <- uid
+			}
+			close(uidCh)
+			wg.Wait()
+		}
+	}
+
+	if s.adminSvc != nil {
+		detail := fmt.Sprintf("Membuat pengumuman broadcast ID %d (Judul: '%s', Target: %s, Prioritas: %s, Banner: %v)", a.ID, a.Title, a.TargetRole, a.Priority, a.IsBanner)
+		_ = s.adminSvc.RecordActivityLog(adminID, "CREATE_BROADCAST", "announcement", a.ID, &detail, &ip, &userAgent)
+	}
 }
 
 func (s *announcementService) GetActiveBanners(userRole string) ([]models.Announcement, error) {
@@ -120,15 +135,17 @@ func (s *announcementService) GetAnnouncements(page, limit int) ([]models.Announ
 func (s *announcementService) DeleteAnnouncement(adminID uint, id uint, ip, userAgent string) error {
 	a, err := s.repo.FindByID(id)
 	if err != nil {
-		return errors.New("pengumuman tidak ditemukan")
+		return ErrNotFound
 	}
 
 	if err := s.repo.Delete(id); err != nil {
 		return errors.New("gagal menghapus pengumuman")
 	}
 
-	detail := fmt.Sprintf("Menghapus pengumuman broadcast ID %d (Judul: '%s')", id, a.Title)
-	_ = s.adminSvc.RecordActivityLog(adminID, "DELETE_BROADCAST", "announcement", id, &detail, &ip, &userAgent)
+	if s.adminSvc != nil {
+		detail := fmt.Sprintf("Menghapus pengumuman broadcast ID %d (Judul: '%s')", id, a.Title)
+		_ = s.adminSvc.RecordActivityLog(adminID, "DELETE_BROADCAST", "announcement", id, &detail, &ip, &userAgent)
+	}
 
 	return nil
 }

@@ -38,7 +38,8 @@ func (ctrl *PortfolioController) CreatePortfolioItem(c *fiber.Ctx) error {
 
 	item, err := ctrl.portfolioSvc.CreatePortfolioItem(userID, req)
 	if err != nil {
-		return utils.ErrorResponse(c, fiber.StatusBadRequest, err.Error())
+		cleanupUploadedAssets(mediaURL)
+		return respondServiceError(c, err, fiber.StatusBadRequest)
 	}
 
 	return utils.SuccessResponse(c, fiber.StatusCreated, item)
@@ -87,10 +88,8 @@ func (ctrl *PortfolioController) UpdatePortfolioItem(c *fiber.Ctx) error {
 
 	item, err := ctrl.portfolioSvc.UpdatePortfolioItem(userID, uint(itemID), req)
 	if err != nil {
-		if err.Error() == "akses ditolak" {
-			return utils.ErrorResponse(c, fiber.StatusForbidden, err.Error())
-		}
-		return utils.ErrorResponse(c, fiber.StatusBadRequest, err.Error())
+		cleanupUploadedAssets(mediaURL)
+		return respondServiceError(c, err, fiber.StatusBadRequest)
 	}
 
 	return utils.SuccessResponse(c, fiber.StatusOK, item)
@@ -108,10 +107,7 @@ func (ctrl *PortfolioController) DeletePortfolioItem(c *fiber.Ctx) error {
 	}
 
 	if err := ctrl.portfolioSvc.DeletePortfolioItem(userID, uint(itemID)); err != nil {
-		if err.Error() == "akses ditolak" {
-			return utils.ErrorResponse(c, fiber.StatusForbidden, err.Error())
-		}
-		return utils.ErrorResponse(c, fiber.StatusNotFound, err.Error())
+		return respondServiceError(c, err, fiber.StatusNotFound)
 	}
 
 	return utils.SuccessResponse(c, fiber.StatusOK, fiber.Map{"message": "item portofolio berhasil dihapus"})

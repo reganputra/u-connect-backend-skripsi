@@ -8,7 +8,7 @@ import (
 	"github.com/reganputra/skripsi-backend/constant"
 	"github.com/reganputra/skripsi-backend/models"
 	"github.com/reganputra/skripsi-backend/repository"
-	"gorm.io/gorm"
+	"github.com/reganputra/skripsi-backend/utils"
 )
 
 const generalCategoryName = "General"
@@ -86,7 +86,6 @@ type adminService struct {
 	categoryRepo repository.CategoryRepository
 	logRepo      repository.AdminActivityLogRepository
 	notifSvc     NotificationService
-	db           *gorm.DB
 }
 
 func NewAdminService(
@@ -95,7 +94,6 @@ func NewAdminService(
 	categoryRepo repository.CategoryRepository,
 	logRepo repository.AdminActivityLogRepository,
 	notifSvc NotificationService,
-	db *gorm.DB,
 ) AdminService {
 	return &adminService{
 		adminRepo:    adminRepo,
@@ -103,7 +101,6 @@ func NewAdminService(
 		categoryRepo: categoryRepo,
 		logRepo:      logRepo,
 		notifSvc:     notifSvc,
-		db:           db,
 	}
 }
 
@@ -120,19 +117,14 @@ func (s *adminService) GetDashboardStats() (map[string]int64, error) {
 // ─── User Management ──────────────────────────────────────────────────────────
 
 func (s *adminService) GetUsers(page, limit int, role, search string) ([]repository.AdminUserWithProfile, int64, error) {
-	if page < 1 {
-		page = 1
-	}
-	if limit < 1 || limit > 100 {
-		limit = 20
-	}
+	page, limit = utils.NormalizePagination(page, limit)
 	return s.adminRepo.FindUsers(page, limit, role, search)
 }
 
 func (s *adminService) GetUserByID(id uint) (*models.User, error) {
 	u, err := s.adminRepo.FindUserByID(id)
 	if err != nil {
-		return nil, errors.New("pengguna tidak ditemukan")
+		return nil, NotFoundError("pengguna tidak ditemukan")
 	}
 	return u, nil
 }
@@ -189,12 +181,7 @@ func (s *adminService) SetUserRole(adminID uint, id uint, req UpdateUserRoleRequ
 // ─── Report Moderation ────────────────────────────────────────────────────────
 
 func (s *adminService) GetReports(page, limit int, status string) ([]AdminReportView, int64, error) {
-	if page < 1 {
-		page = 1
-	}
-	if limit < 1 || limit > 50 {
-		limit = 10
-	}
+	page, limit = utils.NormalizePagination(page, limit)
 	reports, total, err := s.reportRepo.FindReports(page, limit, status)
 	if err != nil {
 		return nil, 0, err
@@ -211,7 +198,7 @@ func (s *adminService) GetReports(page, limit int, status string) ([]AdminReport
 func (s *adminService) GetReportByID(id uint) (*AdminReportView, error) {
 	r, err := s.reportRepo.FindReportByID(id)
 	if err != nil {
-		return nil, errors.New("laporan tidak ditemukan")
+		return nil, NotFoundError("laporan tidak ditemukan")
 	}
 	view := s.buildAdminReportView(r)
 	return &view, nil
@@ -220,7 +207,7 @@ func (s *adminService) GetReportByID(id uint) (*AdminReportView, error) {
 func (s *adminService) ResolveReport(adminID uint, reportID uint, req ResolveReportRequest, ip, userAgent string) (*models.Report, error) {
 	report, err := s.reportRepo.FindReportByID(reportID)
 	if err != nil {
-		return nil, errors.New("laporan tidak ditemukan")
+		return nil, NotFoundError("laporan tidak ditemukan")
 	}
 	if report.Status != constant.StatusPending {
 		return nil, errors.New("laporan sudah diproses sebelumnya")
@@ -279,7 +266,7 @@ func (s *adminService) RejectReport(adminID uint, reportID uint, req RejectRepor
 	}
 	report, err := s.reportRepo.FindReportByID(reportID)
 	if err != nil {
-		return nil, errors.New("laporan tidak ditemukan")
+		return nil, NotFoundError("laporan tidak ditemukan")
 	}
 	if report.Status != constant.StatusPending {
 		return nil, errors.New("laporan sudah diproses sebelumnya")
@@ -399,50 +386,30 @@ func (s *adminService) buildAdminReportView(report *models.Report) AdminReportVi
 }
 
 func (s *adminService) resolveReportTargetMeta(targetType string, targetID uint) (string, string, bool) {
+	meta, err := s.adminRepo.FindReportTarget(targetType, targetID)
+	if err != nil || meta == nil {
+		return s.missingTargetMeta(targetType, targetID, err)
+	}
 	switch targetType {
 	case "post":
-		var post models.Post
-		if err := s.db.Select("id", "title").First(&post, targetID).Error; err != nil {
-			return s.missingTargetMeta(targetType, targetID, err)
-		}
-		return fmt.Sprintf("Post \"%s\"", TruncateText(post.Title, 80)), fmt.Sprintf("/feed/%d", post.ID), true
+		return fmt.Sprintf("Post \"%s\"", TruncateText(meta.Title, 80)), fmt.Sprintf("/feed/%d", meta.ID), true
 	case "comment":
-		var comment models.Comment
-		if err := s.db.Select("id", "content", "post_id").First(&comment, targetID).Error; err != nil {
-			return s.missingTargetMeta(targetType, targetID, err)
-		}
-		return fmt.Sprintf("Komentar \"%s\"", TruncateText(comment.Content, 80)), fmt.Sprintf("/feed/%d", comment.PostID), true
+		return fmt.Sprintf("Komentar \"%s\"", TruncateText(meta.Content, 80)), fmt.Sprintf("/feed/%d", meta.ParentID), true
 	case "group":
-		var group models.Group
-		if err := s.db.Select("id", "title").First(&group, targetID).Error; err != nil {
-			return s.missingTargetMeta(targetType, targetID, err)
-		}
-		return fmt.Sprintf("Grup \"%s\"", TruncateText(group.Title, 80)), fmt.Sprintf("/groups/%d", group.ID), true
+		return fmt.Sprintf("Grup \"%s\"", TruncateText(meta.Title, 80)), fmt.Sprintf("/groups/%d", meta.ID), true
 	case "group_article":
-		var article models.GroupArticle
-		if err := s.db.Select("id", "title", "group_id").First(&article, targetID).Error; err != nil {
-			return s.missingTargetMeta(targetType, targetID, err)
-		}
-		return fmt.Sprintf("Artikel grup \"%s\"", TruncateText(article.Title, 80)), fmt.Sprintf("/groups/%d/article/%d", article.GroupID, article.ID), true
+		return fmt.Sprintf("Artikel grup \"%s\"", TruncateText(meta.Title, 80)), fmt.Sprintf("/groups/%d/article/%d", meta.ParentID, meta.ID), true
 	case "event":
-		var event models.Event
-		if err := s.db.Select("id", "title").First(&event, targetID).Error; err != nil {
-			return s.missingTargetMeta(targetType, targetID, err)
-		}
-		return fmt.Sprintf("Event \"%s\"", TruncateText(event.Title, 80)), fmt.Sprintf("/events/%d", event.ID), true
+		return fmt.Sprintf("Event \"%s\"", TruncateText(meta.Title, 80)), fmt.Sprintf("/events/%d", meta.ID), true
 	case "job":
-		var job models.Job
-		if err := s.db.Select("id", "title").First(&job, targetID).Error; err != nil {
-			return s.missingTargetMeta(targetType, targetID, err)
-		}
-		return fmt.Sprintf("Lowongan \"%s\"", TruncateText(job.Title, 80)), fmt.Sprintf("/jobs/%d", job.ID), true
+		return fmt.Sprintf("Lowongan \"%s\"", TruncateText(meta.Title, 80)), fmt.Sprintf("/jobs/%d", meta.ID), true
 	default:
 		return fmt.Sprintf("Konten (%s) ID %d", targetType, targetID), "", false
 	}
 }
 
 func (s *adminService) missingTargetMeta(targetType string, targetID uint, err error) (string, string, bool) {
-	if errors.Is(err, gorm.ErrRecordNotFound) {
+	if repository.IsNotFound(err) {
 		return fmt.Sprintf("Konten (%s) ID %d [sudah dihapus]", targetType, targetID), "", false
 	}
 	return fmt.Sprintf("Konten (%s) ID %d", targetType, targetID), "", false
@@ -451,51 +418,24 @@ func (s *adminService) missingTargetMeta(targetType string, targetID uint, err e
 func (s *adminService) describeTargetForNotification(targetType string, targetID uint) (string, error) {
 	label, _, exists := s.resolveReportTargetMeta(targetType, targetID)
 	if !exists {
-		return "", gorm.ErrRecordNotFound
+		return "", ErrNotFound
 	}
 	return label, nil
 }
 
 func (s *adminService) findContentOwner(targetType string, targetID uint) (uint, error) {
 	switch targetType {
-	case "post":
-		var post models.Post
-		if err := s.db.Select("id", "user_id").First(&post, targetID).Error; err != nil {
+	case "post", "group", "event", "job", "comment", "group_article":
+		meta, err := s.adminRepo.FindReportTarget(targetType, targetID)
+		if err != nil {
+			if repository.IsNotFound(err) {
+				return 0, NotFoundError("konten tidak ditemukan")
+			}
 			return 0, err
 		}
-		return post.UserID, nil
-	case "group":
-		var group models.Group
-		if err := s.db.Select("id", "owner_id").First(&group, targetID).Error; err != nil {
-			return 0, err
-		}
-		return group.OwnerID, nil
-	case "event":
-		var event models.Event
-		if err := s.db.Select("id", "user_id").First(&event, targetID).Error; err != nil {
-			return 0, err
-		}
-		return event.UserID, nil
-	case "job":
-		var job models.Job
-		if err := s.db.Select("id", "user_id").First(&job, targetID).Error; err != nil {
-			return 0, err
-		}
-		return job.UserID, nil
-	case "comment":
-		var comment models.Comment
-		if err := s.db.Select("id", "user_id").First(&comment, targetID).Error; err != nil {
-			return 0, err
-		}
-		return comment.UserID, nil
-	case "group_article":
-		var article models.GroupArticle
-		if err := s.db.Select("id", "user_id").First(&article, targetID).Error; err != nil {
-			return 0, err
-		}
-		return article.UserID, nil
+		return meta.OwnerID, nil
 	default:
-		return 0, errors.New("tipe target laporan tidak didukung")
+		return 0, BadRequestError("tipe target laporan tidak didukung")
 	}
 }
 
@@ -510,17 +450,11 @@ func (s *adminService) deleteContentTarget(targetType string, targetID uint) err
 	case "job":
 		return s.adminRepo.DeleteJob(targetID)
 	case "comment":
-		s.db.Where("comment_id = ?", targetID).Delete(&models.Reaction{})
-		s.db.Where("comment_id = ?", targetID).Delete(&models.Vote{})
-		return s.db.Delete(&models.Comment{}, targetID).Error
+		return s.adminRepo.DeleteComment(targetID)
 	case "group_article":
-		s.db.Where("article_id = ?", targetID).Delete(&models.GroupReaction{})
-		s.db.Where("comment_id IN (SELECT id FROM group_comments WHERE article_id = ?)", targetID).Delete(&models.GroupReaction{})
-		s.db.Where("article_id = ?", targetID).Delete(&models.GroupComment{})
-		s.db.Where("article_id = ?", targetID).Delete(&models.GroupArticleImage{})
-		return s.db.Delete(&models.GroupArticle{}, targetID).Error
+		return s.adminRepo.DeleteGroupArticle(targetID)
 	default:
-		return errors.New("tipe target laporan tidak didukung")
+		return BadRequestError("tipe target laporan tidak didukung")
 	}
 }
 
@@ -549,92 +483,23 @@ func (s *adminService) CreateCategory(req CategoryRequest) (*models.Category, er
 }
 
 func (s *adminService) UpdateCategory(id uint, req CategoryRequest) (*models.Category, error) {
-	var updated *models.Category
-	err := s.db.Transaction(func(tx *gorm.DB) error {
-		var cat models.Category
-		if err := tx.First(&cat, id).Error; err != nil {
-			return errors.New("kategori tidak ditemukan")
-		}
-
-		oldName := cat.Name
-		if req.Name != "" {
-			cat.Name = req.Name
-		}
-		if req.Description != nil {
-			cat.Description = req.Description
-		}
-
-		if err := tx.Save(&cat).Error; err != nil {
-			return errors.New("gagal memperbarui kategori")
-		}
-
-		if req.Name != "" && req.Name != oldName {
-			if err := s.replaceCategoryInContent(tx, oldName, req.Name); err != nil {
-				return err
-			}
-		}
-
-		updated = &cat
-		return nil
-	})
+	updated, err := s.categoryRepo.UpdateAndRenameContent(id, req.Name, req.Description)
 	if err != nil {
+		if repository.IsNotFound(err) {
+			return nil, NotFoundError("kategori tidak ditemukan")
+		}
 		return nil, err
 	}
 	return updated, nil
 }
 
 func (s *adminService) DeleteCategory(id uint) error {
-	return s.db.Transaction(func(tx *gorm.DB) error {
-		var cat models.Category
-		if err := tx.First(&cat, id).Error; err != nil {
-			return errors.New("kategori tidak ditemukan")
+	err := s.categoryRepo.DeleteAndReassignToFallback(id, generalCategoryName)
+	if err != nil {
+		if repository.IsNotFound(err) {
+			return NotFoundError("kategori tidak ditemukan")
 		}
-		if cat.Name == generalCategoryName {
-			return errors.New("kategori General tidak dapat dihapus")
-		}
-
-		if err := s.ensureGeneralCategory(tx); err != nil {
-			return err
-		}
-		if err := s.replaceCategoryInContent(tx, cat.Name, generalCategoryName); err != nil {
-			return err
-		}
-		if err := tx.Delete(&models.Category{}, id).Error; err != nil {
-			return errors.New("gagal menghapus kategori")
-		}
-		return nil
-	})
-}
-
-func (s *adminService) ensureGeneralCategory(tx *gorm.DB) error {
-	var cat models.Category
-	if err := tx.Where("name = ?", generalCategoryName).First(&cat).Error; err == nil {
-		return nil
-	} else if !errors.Is(err, gorm.ErrRecordNotFound) {
-		return errors.New("gagal menyiapkan kategori General")
+		return err
 	}
-
-	return tx.Create(&models.Category{Name: generalCategoryName}).Error
-}
-
-func (s *adminService) replaceCategoryInContent(tx *gorm.DB, oldName, newName string) error {
-	if err := tx.Model(&models.Post{}).
-		Where("category = ?", oldName).
-		Update("category", newName).Error; err != nil {
-		return errors.New("gagal memperbarui kategori pada postingan")
-	}
-
-	if err := tx.Model(&models.Group{}).
-		Where("category = ?", oldName).
-		Update("category", newName).Error; err != nil {
-		return errors.New("gagal memperbarui kategori pada grup")
-	}
-
-	if err := tx.Model(&models.PortfolioItem{}).
-		Where("category = ?", oldName).
-		Update("category", newName).Error; err != nil {
-		return errors.New("gagal memperbarui kategori pada portofolio")
-	}
-
 	return nil
 }

@@ -49,6 +49,16 @@ var versionedMigrations = []schemaMigration{
 			return backfillMissingPartnerProfiles(tx)
 		},
 	},
+	{
+		version: 3,
+		name:    "notifications_undelivered_partial_index",
+		up: func(tx *gorm.DB) error {
+			if err := tx.Exec(`CREATE INDEX IF NOT EXISTS idx_notifications_undelivered ON notifications(created_at) WHERE delivered_at IS NULL AND deleted_at IS NULL`).Error; err != nil {
+				return fmt.Errorf("create idx_notifications_undelivered: %w", err)
+			}
+			return nil
+		},
+	},
 }
 
 // LatestSchemaVersion returns the highest defined migration version.

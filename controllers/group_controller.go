@@ -110,10 +110,7 @@ func (ctrl *GroupController) UpdateGroup(c *fiber.Ctx) error {
 	group, err := ctrl.groupSvc.UpdateGroup(userID, groupID, req)
 	if err != nil {
 		cleanupUploadedAssets(bannerURL)
-		if err.Error() == "akses ditolak: hanya pemilik grup" {
-			return utils.ErrorResponse(c, fiber.StatusForbidden, err.Error())
-		}
-		return utils.ErrorResponse(c, fiber.StatusBadRequest, err.Error())
+		return respondServiceError(c, err, fiber.StatusBadRequest)
 	}
 	return utils.SuccessResponse(c, fiber.StatusOK, group)
 }
@@ -128,10 +125,7 @@ func (ctrl *GroupController) DeleteGroup(c *fiber.Ctx) error {
 		return nil
 	}
 	if err := ctrl.groupSvc.DeleteGroup(userID, groupID); err != nil {
-		if err.Error() == "akses ditolak: hanya pemilik grup" {
-			return utils.ErrorResponse(c, fiber.StatusForbidden, err.Error())
-		}
-		return utils.ErrorResponse(c, fiber.StatusNotFound, err.Error())
+		return respondServiceError(c, err, fiber.StatusNotFound)
 	}
 	return utils.SuccessResponse(c, fiber.StatusOK, fiber.Map{"message": "grup berhasil dihapus"})
 }
@@ -212,10 +206,7 @@ func (ctrl *GroupController) KickMember(c *fiber.Ctx) error {
 	var body dto.KickMemberRequest
 	_ = c.BodyParser(&body)
 	if err := ctrl.groupSvc.KickMember(userID, groupID, targetID, body.Reason); err != nil {
-		if err.Error() == "akses ditolak: hanya pemilik grup" {
-			return utils.ErrorResponse(c, fiber.StatusForbidden, err.Error())
-		}
-		return utils.ErrorResponse(c, fiber.StatusBadRequest, err.Error())
+		return respondServiceError(c, err, fiber.StatusBadRequest)
 	}
 	return utils.SuccessResponse(c, fiber.StatusOK, fiber.Map{"message": "anggota berhasil dikeluarkan"})
 }
@@ -262,10 +253,7 @@ func (ctrl *GroupController) CreateGroupArticle(c *fiber.Ctx) error {
 	article, err := ctrl.groupSvc.CreateGroupArticle(userID, groupID, req)
 	if err != nil {
 		cleanupUploadedAssets(mediaURLs...)
-		if err.Error() == "akses ditolak: hanya anggota grup" {
-			return utils.ErrorResponse(c, fiber.StatusForbidden, err.Error())
-		}
-		return utils.ErrorResponse(c, fiber.StatusBadRequest, err.Error())
+		return respondServiceError(c, err, fiber.StatusBadRequest)
 	}
 	return utils.SuccessResponse(c, fiber.StatusCreated, article)
 }
@@ -317,10 +305,7 @@ func (ctrl *GroupController) UpdateGroupArticle(c *fiber.Ctx) error {
 	article, err := ctrl.groupSvc.UpdateGroupArticle(userID, articleID, req)
 	if err != nil {
 		cleanupUploadedAssets(mediaURLs...)
-		if err.Error() == "akses ditolak" {
-			return utils.ErrorResponse(c, fiber.StatusForbidden, err.Error())
-		}
-		return utils.ErrorResponse(c, fiber.StatusBadRequest, err.Error())
+		return respondServiceError(c, err, fiber.StatusBadRequest)
 	}
 	return utils.SuccessResponse(c, fiber.StatusOK, article)
 }
@@ -335,10 +320,7 @@ func (ctrl *GroupController) DeleteGroupArticle(c *fiber.Ctx) error {
 		return nil
 	}
 	if err := ctrl.groupSvc.DeleteGroupArticle(userID, articleID); err != nil {
-		if err.Error() == "akses ditolak" {
-			return utils.ErrorResponse(c, fiber.StatusForbidden, err.Error())
-		}
-		return utils.ErrorResponse(c, fiber.StatusNotFound, err.Error())
+		return respondServiceError(c, err, fiber.StatusNotFound)
 	}
 	return utils.SuccessResponse(c, fiber.StatusOK, fiber.Map{"message": "artikel berhasil dihapus"})
 }
@@ -360,10 +342,7 @@ func (ctrl *GroupController) AddGroupComment(c *fiber.Ctx) error {
 	}
 	comment, err := ctrl.groupSvc.AddGroupComment(userID, articleID, req)
 	if err != nil {
-		if err.Error() == "akses ditolak: hanya anggota grup" {
-			return utils.ErrorResponse(c, fiber.StatusForbidden, err.Error())
-		}
-		return utils.ErrorResponse(c, fiber.StatusBadRequest, err.Error())
+		return respondServiceError(c, err, fiber.StatusBadRequest)
 	}
 	return utils.SuccessResponse(c, fiber.StatusCreated, comment)
 }
@@ -383,10 +362,7 @@ func (ctrl *GroupController) UpdateGroupComment(c *fiber.Ctx) error {
 	}
 	comment, err := ctrl.groupSvc.UpdateGroupComment(userID, commentID, req)
 	if err != nil {
-		if err.Error() == "akses ditolak" {
-			return utils.ErrorResponse(c, fiber.StatusForbidden, err.Error())
-		}
-		return utils.ErrorResponse(c, fiber.StatusBadRequest, err.Error())
+		return respondServiceError(c, err, fiber.StatusBadRequest)
 	}
 	return utils.SuccessResponse(c, fiber.StatusOK, comment)
 }
@@ -401,10 +377,7 @@ func (ctrl *GroupController) DeleteGroupComment(c *fiber.Ctx) error {
 		return nil
 	}
 	if err := ctrl.groupSvc.DeleteGroupComment(userID, commentID); err != nil {
-		if err.Error() == "akses ditolak" {
-			return utils.ErrorResponse(c, fiber.StatusForbidden, err.Error())
-		}
-		return utils.ErrorResponse(c, fiber.StatusNotFound, err.Error())
+		return respondServiceError(c, err, fiber.StatusNotFound)
 	}
 	return utils.SuccessResponse(c, fiber.StatusOK, fiber.Map{"message": "komentar berhasil dihapus"})
 }
@@ -426,10 +399,7 @@ func (ctrl *GroupController) ReactToGroupArticle(c *fiber.Ctx) error {
 	}
 	result, err := ctrl.groupSvc.ReactToGroupArticle(userID, articleID, req)
 	if err != nil {
-		if err.Error() == "akses ditolak: hanya anggota grup" {
-			return utils.ErrorResponse(c, fiber.StatusForbidden, err.Error())
-		}
-		return utils.ErrorResponse(c, fiber.StatusBadRequest, err.Error())
+		return respondServiceError(c, err, fiber.StatusBadRequest)
 	}
 	return utils.SuccessResponse(c, fiber.StatusOK, fiber.Map{"action": result})
 }
@@ -449,10 +419,7 @@ func (ctrl *GroupController) ReactToGroupComment(c *fiber.Ctx) error {
 	}
 	result, err := ctrl.groupSvc.ReactToGroupComment(userID, commentID, req)
 	if err != nil {
-		if err.Error() == "akses ditolak: hanya anggota grup" {
-			return utils.ErrorResponse(c, fiber.StatusForbidden, err.Error())
-		}
-		return utils.ErrorResponse(c, fiber.StatusBadRequest, err.Error())
+		return respondServiceError(c, err, fiber.StatusBadRequest)
 	}
 	return utils.SuccessResponse(c, fiber.StatusOK, fiber.Map{"action": result})
 }

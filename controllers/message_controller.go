@@ -2,6 +2,7 @@ package controllers
 
 import (
 	"github.com/gofiber/fiber/v2"
+	"github.com/reganputra/skripsi-backend/constant"
 	"github.com/reganputra/skripsi-backend/service"
 	"github.com/reganputra/skripsi-backend/utils"
 )
@@ -41,17 +42,14 @@ func (ctrl *MessageController) GetConversation(c *fiber.Ctx) error {
 		return nil
 	}
 
-	page, limit := utils.ParsePagination(c, 20)
+	page, limit := utils.ParsePagination(c, constant.DefaultLimit)
 
 	msgs, total, err := ctrl.msgSvc.GetConversation(callerID, partnerID, page, limit)
 	if err != nil {
 		return utils.ErrorResponse(c, fiber.StatusInternalServerError, err.Error())
 	}
 
-	return utils.SuccessResponse(c, fiber.StatusOK, fiber.Map{
-		"total":    total,
-		"page":     page,
-		"limit":    limit,
+	return utils.PaginatedResponseWithExtra(c, fiber.StatusOK, msgs, total, page, limit, fiber.Map{
 		"messages": msgs,
 	})
 }

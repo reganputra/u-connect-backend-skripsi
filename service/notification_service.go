@@ -1,14 +1,26 @@
 package service
 
 import (
+	"context"
 	"encoding/json"
-	"fmt"
 	"log"
+	"sync"
+	"sync/atomic"
 	"time"
 
+	"github.com/reganputra/skripsi-backend/constant"
+	"github.com/reganputra/skripsi-backend/metrics"
 	"github.com/reganputra/skripsi-backend/models"
 	"github.com/reganputra/skripsi-backend/repository"
-	"gorm.io/gorm"
+)
+
+const (
+	// NotificationWorkerCount caps concurrent notification delivery workers (C-5).
+	NotificationWorkerCount = 64
+	// NotificationQueueSize bounds buffered realtime delivery jobs before shedding WS pushes.
+	NotificationQueueSize = 2048
+	// notificationEnqueueTimeout gives brief headroom under burst before falling back to REST-only.
+	notificationEnqueueTimeout = 25 * time.Millisecond
 )
 
 // Deliverer is satisfied by *ws.Hub — avoids import cycle between service and ws packages.
@@ -19,24 +31,134 @@ type Deliverer interface {
 type NotificationService interface {
 	Notify(userID uint, notifType, title, body, refType string, refID uint) error
 	NotifyThrottled(userID uint, notifType, title, body, refType string, refID uint, throttle time.Duration) error
+	PublishPersisted(n *models.Notification)
 	GetMyNotifications(userID uint, page, limit int) ([]models.Notification, int64, error)
 	MarkAsRead(notificationID, userID uint) error
 	MarkAllAsRead(userID uint) error
 	CountUnread(userID uint) (int64, error)
+	Shutdown(ctx context.Context) error
+}
+
+type notificationJob struct {
+	notif          *models.Notification
+	resolveURL     bool
+	userID         uint
+	refType        string
+	refID          uint
 }
 
 type notificationService struct {
 	repo      repository.NotificationRepository
 	deliverer Deliverer
-	db        *gorm.DB
+	jobs      chan notificationJob
+	quit      chan struct{}
+	closed    atomic.Bool
+	closeOnce sync.Once
+	wg        sync.WaitGroup
 }
 
-func NewNotificationService(repo repository.NotificationRepository, deliverer Deliverer, db *gorm.DB) NotificationService {
-	return &notificationService{repo: repo, deliverer: deliverer, db: db}
+func NewNotificationService(repo repository.NotificationRepository, deliverer Deliverer) NotificationService {
+	return NewNotificationServiceWithBounds(repo, deliverer, NotificationWorkerCount, NotificationQueueSize)
 }
 
-// Notify persists and delivers a notification.
-// Redirect URL resolution and WS delivery are async (fire-and-forget).
+// NewNotificationServiceWithBounds constructs a notification service with an
+// explicit bounded worker pool and queue capacity (used directly in C-5 tests).
+func NewNotificationServiceWithBounds(repo repository.NotificationRepository, deliverer Deliverer, workers, queueSize int) NotificationService {
+	if workers <= 0 {
+		workers = NotificationWorkerCount
+	}
+	if queueSize <= 0 {
+		queueSize = NotificationQueueSize
+	}
+	s := &notificationService{
+		repo:      repo,
+		deliverer: deliverer,
+		jobs:      make(chan notificationJob, queueSize),
+		quit:      make(chan struct{}),
+	}
+	metrics.RegisterGaugeFunc("notification_queue_depth", "Pending notification delivery jobs in the bounded worker queue.", func() int64 {
+		return int64(len(s.jobs))
+	})
+	for i := 0; i < workers; i++ {
+		s.wg.Add(1)
+		go s.worker()
+	}
+	return s
+}
+
+func (s *notificationService) worker() {
+	defer s.wg.Done()
+	for job := range s.jobs {
+		s.processJob(job)
+	}
+}
+
+func (s *notificationService) processJob(job notificationJob) {
+	n := job.notif
+	if n == nil {
+		return
+	}
+	if job.resolveURL && s.repo != nil {
+		n.RedirectURL = s.repo.ResolveRedirectURL(job.userID, job.refType, job.refID)
+		if err := s.repo.UpdateRedirectURL(n.ID, n.RedirectURL); err != nil {
+			log.Printf("[NOTIF] redirect update failed id=%d: %v", n.ID, err)
+		}
+	}
+	s.deliver(n)
+}
+
+func (s *notificationService) enqueue(job notificationJob) {
+	if s.closed.Load() {
+		metrics.NotificationDropped.IncReason("shutdown")
+		return
+	}
+	// Fast path
+	select {
+	case <-s.quit:
+		metrics.NotificationDropped.IncReason("shutdown")
+		return
+	case s.jobs <- job:
+		metrics.NotificationQueued.Inc()
+		return
+	default:
+	}
+
+	timer := time.NewTimer(notificationEnqueueTimeout)
+	defer timer.Stop()
+	select {
+	case <-s.quit:
+		metrics.NotificationDropped.IncReason("shutdown")
+	case s.jobs <- job:
+		metrics.NotificationQueued.Inc()
+	case <-timer.C:
+		// Row is already persisted in Postgres (delivered_at IS NULL); offline/REST polling recovers it.
+		metrics.NotificationDropped.IncReason("queue_full")
+	}
+}
+
+// Shutdown stops accepting new realtime delivery jobs and drains queued ones
+// until completion or ctx cancellation.
+func (s *notificationService) Shutdown(ctx context.Context) error {
+	s.closeOnce.Do(func() {
+		s.closed.Store(true)
+		close(s.quit)
+		close(s.jobs)
+	})
+	done := make(chan struct{})
+	go func() {
+		s.wg.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+// Notify persists a notification synchronously and hands redirect resolution +
+// realtime WebSocket push to the bounded worker pool (C-5).
 func (s *notificationService) Notify(userID uint, notifType, title, body, refType string, refID uint) error {
 	n := &models.Notification{
 		UserID:           userID,
@@ -49,14 +171,13 @@ func (s *notificationService) Notify(userID uint, notifType, title, body, refTyp
 	if err := s.repo.Create(n); err != nil {
 		return err
 	}
-	// 1.1 + 1.2: resolve redirect URL and push to WS off the request path.
-	go func() {
-		n.RedirectURL = s.buildRedirectURL(userID, refType, refID)
-		if err := s.repo.UpdateRedirectURL(n.ID, n.RedirectURL); err != nil {
-			log.Printf("[NOTIF] redirect update failed id=%d: %v", n.ID, err)
-		}
-		s.deliver(n)
-	}()
+	s.enqueue(notificationJob{
+		notif:      n,
+		resolveURL: true,
+		userID:     userID,
+		refType:    refType,
+		refID:      refID,
+	})
 	return nil
 }
 
@@ -73,10 +194,10 @@ func (s *notificationService) NotifyThrottled(userID uint, notifType, title, bod
 
 func (s *notificationService) GetMyNotifications(userID uint, page, limit int) ([]models.Notification, int64, error) {
 	if page <= 0 {
-		page = 1
+		page = constant.DefaultPage
 	}
-	if limit <= 0 || limit > 100 {
-		limit = 20
+	if limit <= 0 || limit > constant.MaxLimit {
+		limit = constant.DefaultLimit
 	}
 	return s.repo.GetByUserID(userID, page, limit)
 }
@@ -93,16 +214,23 @@ func (s *notificationService) CountUnread(userID uint) (int64, error) {
 	return s.repo.CountUnread(userID)
 }
 
-// PublishPersisted delivers an already committed notification without inserting
-// another row. Publication is best-effort; the DB/REST copy remains durable.
+// PublishPersisted delivers an already committed notification via the bounded
+// worker pool without inserting another row.
 func (s *notificationService) PublishPersisted(n *models.Notification) {
 	if n == nil || s.deliverer == nil {
 		return
 	}
-	s.deliver(n)
+	copyNotif := *n
+	s.enqueue(notificationJob{
+		notif:      &copyNotif,
+		resolveURL: false,
+	})
 }
 
 func (s *notificationService) deliver(n *models.Notification) {
+	if s.deliverer == nil {
+		return
+	}
 	type outgoing struct {
 		Type string               `json:"type"`
 		Data *models.Notification `json:"data"`
@@ -111,77 +239,7 @@ func (s *notificationService) deliver(n *models.Notification) {
 	if err != nil {
 		return
 	}
-	s.deliverer.SendToUser(n.UserID, payload)
-}
-
-func truncate(s string, n int) string {
-	runes := []rune(s)
-	if len(runes) <= n {
-		return s
-	}
-	return fmt.Sprintf("%s…", string(runes[:n]))
-}
-
-// buildRedirectURL computes the frontend route for a notification reference.
-// 1.4: group_comment uses a single JOIN instead of two sequential queries.
-func (s *notificationService) buildRedirectURL(userID uint, refType string, refID uint) string {
-	switch refType {
-	case "post":
-		return fmt.Sprintf("/feed/%d", refID)
-	case "comment":
-		var comment models.Comment
-		if err := s.db.Select("id", "post_id").First(&comment, refID).Error; err == nil {
-			return fmt.Sprintf("/feed/%d", comment.PostID)
-		}
-		return fmt.Sprintf("/comments/%d", refID)
-	case "group":
-		return fmt.Sprintf("/groups/%d", refID)
-	case "group_article":
-		var article models.GroupArticle
-		if err := s.db.Select("id", "group_id").First(&article, refID).Error; err == nil {
-			return fmt.Sprintf("/groups/%d/article/%d", article.GroupID, article.ID)
-		}
-		return fmt.Sprintf("/groups/articles/%d", refID)
-	case "group_comment":
-		// 1.4: single JOIN replaces two sequential queries.
-		var row struct {
-			ArticleID uint
-			GroupID   uint
-		}
-		s.db.Raw(`
-			SELECT gc.article_id, ga.group_id
-			FROM group_comments gc
-			JOIN group_articles ga ON ga.id = gc.article_id
-			WHERE gc.id = ? AND gc.deleted_at IS NULL AND ga.deleted_at IS NULL
-		`, refID).Scan(&row)
-		if row.ArticleID != 0 {
-			return fmt.Sprintf("/groups/%d/article/%d", row.GroupID, row.ArticleID)
-		}
-		return fmt.Sprintf("/groups/comments/%d", refID)
-	case "event":
-		return fmt.Sprintf("/events/%d", refID)
-	case "job":
-		return fmt.Sprintf("/jobs/%d", refID)
-	case "job_application":
-		return "/jobs/applications/mine"
-	case "follow":
-		return fmt.Sprintf("/directory/%d", refID)
-	case "mentor_request":
-		return "/student/requests"
-	case "report":
-		return "/reports/mine"
-	case "message":
-		var msg models.Message
-		if err := s.db.Select("id", "sender_id", "receiver_id").First(&msg, refID).Error; err == nil {
-			if msg.ReceiverID == userID {
-				return fmt.Sprintf("/messages/%d", msg.SenderID)
-			}
-			if msg.SenderID == userID {
-				return fmt.Sprintf("/messages/%d", msg.ReceiverID)
-			}
-		}
-		return "/messages"
-	default:
-		return ""
+	if s.deliverer.SendToUser(n.UserID, payload) && s.repo != nil && n.ID != 0 {
+		_ = s.repo.MarkDelivered(n.ID, time.Now().UTC())
 	}
 }

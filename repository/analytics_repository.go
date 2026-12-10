@@ -36,6 +36,9 @@ type AnalyticsRepository interface {
 	// Snapshot management
 	ComputeSnapshotForDate(date time.Time) (*models.DailyAnalyticsSnapshot, error)
 	UpsertSnapshot(snap *models.DailyAnalyticsSnapshot) error
+
+	// PageView tracking (M-1)
+	RecordPageView(targetType string, targetID uint, userID *uint, cooldown time.Duration) error
 }
 
 // ─── Implementation ───────────────────────────────────────────────────────────
@@ -164,4 +167,35 @@ func (r *analyticsRepository) UpsertSnapshot(snap *models.DailyAnalyticsSnapshot
 			"active_users", "new_users", "post_views", "group_views",
 		}),
 	}).Create(snap).Error
+}
+
+// RecordPageView records a view for targetType/targetID unless the same
+// authenticated user already viewed it within cooldown (M-1).
+func (r *analyticsRepository) RecordPageView(targetType string, targetID uint, userID *uint, cooldown time.Duration) error {
+	if r.db == nil {
+		return nil
+	}
+	now := time.Now().UTC()
+	if userID != nil && cooldown > 0 {
+		cutoff := now.Add(-cooldown)
+		var count int64
+		if err := r.db.Model(&models.PageView{}).
+			Where(
+				"user_id = ? AND target_type = ? AND target_id = ? AND created_at >= ?",
+				*userID, targetType, targetID, cutoff,
+			).
+			Limit(1).
+			Count(&count).Error; err != nil {
+			return err
+		}
+		if count > 0 {
+			return nil
+		}
+	}
+	return r.db.Create(&models.PageView{
+		CreatedAt:  now,
+		UserID:     userID,
+		TargetType: targetType,
+		TargetID:   targetID,
+	}).Error
 }
