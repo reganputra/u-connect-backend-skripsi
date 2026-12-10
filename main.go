@@ -42,8 +42,11 @@ func main() {
 	config.ConnectCloudinary()
 
 	// ── C-1: Synchronous migration before serving traffic (no background goroutine).
-	if err := config.RunMigrations(config.DB); err != nil {
-		log.Fatalf("❌ Migration failed: %v", err)
+	// Set SKIP_MIGRATIONS=true when migrations are run out-of-band via `go run ./cmd/migrate`.
+	if os.Getenv("SKIP_MIGRATIONS") != "true" {
+		if err := config.RunMigrations(config.DB); err != nil {
+			log.Fatalf("❌ Migration failed: %v", err)
+		}
 	}
 
 	db := config.DB
@@ -125,18 +128,22 @@ func main() {
 			})
 		}
 		if err := redisClient.Ping(ctx).Err(); err != nil {
-			return c.SendStatus(fiber.StatusServiceUnavailable)
+			return c.Status(fiber.StatusServiceUnavailable).JSON(fiber.Map{
+				"status": "not_ready",
+				"error":  "redis ping failed",
+			})
 		}
-		var exists bool
-		if err := config.DB.WithContext(ctx).Raw("SELECT EXISTS (SELECT 1 FROM information_schema.tables WHERE table_name = 'users')").Scan(&exists).Error; err != nil || !exists {
+		schemaVersion, err := config.CurrentSchemaVersion(ctx, config.DB)
+		if err != nil || schemaVersion < config.LatestSchemaVersion() {
 			return c.Status(fiber.StatusServiceUnavailable).JSON(fiber.Map{
 				"status": "not_ready",
 				"error":  "schema not ready",
 			})
 		}
 		return c.JSON(fiber.Map{
-			"status":  "ready",
-			"message": "Server is ready",
+			"status":         "ready",
+			"message":        "Server is ready",
+			"schema_version": schemaVersion,
 		})
 	})
 

@@ -3,6 +3,7 @@ package repository
 import (
 	"github.com/reganputra/skripsi-backend/models"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 // PostListRow is a lightweight projection for the feed list — counts only, no nested slices.
@@ -105,7 +106,27 @@ func (r *postRepository) UpdatePost(post *models.Post) error {
 }
 
 func (r *postRepository) DeletePost(id uint) error {
-	return r.db.Delete(&models.Post{}, id).Error
+	return r.db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Where("post_id = ?", id).Delete(&models.Reaction{}).Error; err != nil {
+			return err
+		}
+		if err := tx.Where("comment_id IN (SELECT id FROM comments WHERE post_id = ?)", id).Delete(&models.Reaction{}).Error; err != nil {
+			return err
+		}
+		if err := tx.Where("post_id = ?", id).Delete(&models.Vote{}).Error; err != nil {
+			return err
+		}
+		if err := tx.Where("comment_id IN (SELECT id FROM comments WHERE post_id = ?)", id).Delete(&models.Vote{}).Error; err != nil {
+			return err
+		}
+		if err := tx.Where("post_id = ?", id).Delete(&models.Comment{}).Error; err != nil {
+			return err
+		}
+		if err := tx.Where("post_id = ?", id).Delete(&models.PostImage{}).Error; err != nil {
+			return err
+		}
+		return tx.Delete(&models.Post{}, id).Error
+	})
 }
 
 func (r *postRepository) CreatePostImage(image *models.PostImage) error {
@@ -121,14 +142,21 @@ func (r *postRepository) DB() *gorm.DB { return r.db }
 // CreatePostWithImages creates post + images atomically.
 func (r *postRepository) CreatePostWithImages(post *models.Post, imageURLs []string) error {
 	return r.db.Transaction(func(tx *gorm.DB) error {
-		if err := tx.Create(post).Error; err != nil {
+		if err := tx.Omit(clause.Associations).Create(post).Error; err != nil {
 			return err
 		}
+		createdImages := make([]models.PostImage, 0, len(imageURLs))
 		for _, u := range imageURLs {
-			if err := tx.Create(&models.PostImage{PostID: post.ID, ImageURL: u}).Error; err != nil {
+			if u == "" {
+				continue
+			}
+			img := models.PostImage{PostID: post.ID, ImageURL: u}
+			if err := tx.Create(&img).Error; err != nil {
 				return err
 			}
+			createdImages = append(createdImages, img)
 		}
+		post.Images = createdImages
 		return nil
 	})
 }
@@ -136,16 +164,30 @@ func (r *postRepository) CreatePostWithImages(post *models.Post, imageURLs []str
 // UpdatePostWithImages replaces images atomically (delete old, insert new) + saves post.
 func (r *postRepository) UpdatePostWithImages(post *models.Post, imageURLs []string) error {
 	return r.db.Transaction(func(tx *gorm.DB) error {
+		var newImages []models.PostImage
 		if len(imageURLs) > 0 {
 			if err := tx.Where("post_id = ?", post.ID).Delete(&models.PostImage{}).Error; err != nil {
 				return err
 			}
+			newImages = make([]models.PostImage, 0, len(imageURLs))
 			for _, u := range imageURLs {
-				if err := tx.Create(&models.PostImage{PostID: post.ID, ImageURL: u}).Error; err != nil {
+				if u == "" {
+					continue
+				}
+				img := models.PostImage{PostID: post.ID, ImageURL: u}
+				if err := tx.Create(&img).Error; err != nil {
 					return err
 				}
+				newImages = append(newImages, img)
 			}
 		}
-		return tx.Save(post).Error
+		// Omit associations so stale preloaded Images/User/Reactions/Votes are not re-saved.
+		if err := tx.Omit(clause.Associations).Save(post).Error; err != nil {
+			return err
+		}
+		if len(imageURLs) > 0 {
+			post.Images = newImages
+		}
+		return nil
 	})
 }

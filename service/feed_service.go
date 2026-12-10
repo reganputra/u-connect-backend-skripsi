@@ -6,9 +6,11 @@ import (
 	"sync"
 	"time"
 
+	"github.com/reganputra/skripsi-backend/config"
 	"github.com/reganputra/skripsi-backend/constant"
 	"github.com/reganputra/skripsi-backend/models"
 	"github.com/reganputra/skripsi-backend/repository"
+	"github.com/reganputra/skripsi-backend/utils"
 )
 
 // ─── Response types ───────────────────────────────────────────────────────────
@@ -318,11 +320,16 @@ func (s *feedService) UpdatePost(userID uint, postID uint, req PostRequest) (*mo
 		post.ImageURL = req.ImageURL
 	}
 	if len(req.ImageURLs) > 0 {
+		oldURLs := make([]string, 0, len(post.Images))
+		for _, img := range post.Images {
+			oldURLs = append(oldURLs, img.ImageURL)
+		}
 		first := req.ImageURLs[0]
 		post.ImageURL = &first
 		if err := s.postRepo.UpdatePostWithImages(post, req.ImageURLs); err != nil {
 			return nil, errors.New("gagal memperbarui postingan")
 		}
+		utils.DeleteAssetsByURLs(config.Cloudinary, replacedAssetURLs(oldURLs, req.ImageURLs))
 		return post, nil
 	}
 	if err := s.postRepo.UpdatePost(post); err != nil {

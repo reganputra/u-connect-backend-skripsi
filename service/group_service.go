@@ -5,10 +5,12 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/reganputra/skripsi-backend/config"
 	"github.com/reganputra/skripsi-backend/constant"
 	"github.com/reganputra/skripsi-backend/dto"
 	"github.com/reganputra/skripsi-backend/models"
 	"github.com/reganputra/skripsi-backend/repository"
+	"github.com/reganputra/skripsi-backend/utils"
 	"gorm.io/gorm"
 )
 
@@ -673,9 +675,15 @@ func (s *groupService) UpdateGroupArticle(userID uint, articleID uint, req Group
 		article.MediaURL = req.MediaURL
 	}
 	if len(req.MediaURLs) > 0 {
+		existingImgs, _ := s.articleRepo.FindArticleImages(article.ID)
+		oldURLs := make([]string, 0, len(existingImgs))
+		for _, img := range existingImgs {
+			oldURLs = append(oldURLs, img.ImageURL)
+		}
 		if err := s.articleRepo.UpdateArticleWithImages(article, req.MediaURLs); err != nil {
 			return nil, errors.New("gagal memperbarui media artikel")
 		}
+		utils.DeleteAssetsByURLs(config.Cloudinary, replacedAssetURLs(oldURLs, req.MediaURLs))
 		ApplyUserPicture(&article.User)
 		return article, nil
 	}

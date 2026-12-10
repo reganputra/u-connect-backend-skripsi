@@ -27,6 +27,11 @@ func (ctrl *EventController) CreateEvent(c *fiber.Ctx) error {
 		return utils.ErrorResponse(c, fiber.StatusUnauthorized, err.Error())
 	}
 
+	title := c.FormValue("title")
+	if title == "" {
+		return utils.ErrorResponse(c, fiber.StatusBadRequest, "judul wajib diisi")
+	}
+
 	photoURL, err := uploadFileIfPresent(c, "photo", "alumni-platform/events")
 	if err != nil {
 		return utils.ErrorResponse(c, fiber.StatusInternalServerError, err.Error())
@@ -35,7 +40,7 @@ func (ctrl *EventController) CreateEvent(c *fiber.Ctx) error {
 	capacity := parseOptionalInt(c.FormValue("capacity"))
 
 	req := service.EventRequest{
-		Title:       c.FormValue("title"),
+		Title:       title,
 		Organizer:   parseOptionalString(c.FormValue("organizer")),
 		Description: parseOptionalString(c.FormValue("description")),
 		PhotoURL:    parseOptionalString(photoURL),
@@ -47,6 +52,7 @@ func (ctrl *EventController) CreateEvent(c *fiber.Ctx) error {
 
 	event, err := ctrl.eventSvc.CreateEvent(userID, req)
 	if err != nil {
+		cleanupUploadedAssets(photoURL)
 		return utils.ErrorResponse(c, fiber.StatusBadRequest, err.Error())
 	}
 	return utils.SuccessResponse(c, fiber.StatusCreated, event)
@@ -132,6 +138,7 @@ func (ctrl *EventController) UpdateEvent(c *fiber.Ctx) error {
 
 	event, err := ctrl.eventSvc.UpdateEvent(userID, uint(eventID), req)
 	if err != nil {
+		cleanupUploadedAssets(photoURL)
 		if err.Error() == "akses ditolak" {
 			return utils.ErrorResponse(c, fiber.StatusForbidden, err.Error())
 		}
