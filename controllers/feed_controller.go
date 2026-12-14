@@ -1,6 +1,8 @@
 package controllers
 
 import (
+	"strconv"
+
 	"github.com/gofiber/fiber/v2"
 	"github.com/reganputra/skripsi-backend/constant"
 	"github.com/reganputra/skripsi-backend/dto"
@@ -72,14 +74,15 @@ func (ctrl *FeedController) GetPosts(c *fiber.Ctx) error {
 }
 
 func (ctrl *FeedController) GetPostByID(c *fiber.Ctx) error {
-
 	postID, ok := utils.MustParseIDParam(c, "id", "postingan")
 	if !ok {
 		return nil
 	}
-	post, err := ctrl.feedSvc.GetPostByID(postID)
+	commentPage, _ := strconv.Atoi(c.Query("comment_page", "1"))
+	commentLimit, _ := strconv.Atoi(c.Query("comment_limit", "20"))
+	post, err := ctrl.feedSvc.GetPostByIDPaginated(postID, commentPage, commentLimit)
 	if err != nil {
-		return utils.ErrorResponse(c, fiber.StatusNotFound, err.Error())
+		return respondServiceError(c, err, fiber.StatusNotFound)
 	}
 	return utils.SuccessResponse(c, fiber.StatusOK, post)
 }
