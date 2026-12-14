@@ -34,14 +34,14 @@ func (ctrl *FeedController) CreatePost(c *fiber.Ctx) error {
 
 	imageURLs, err := uploadFilesIfPresent(c, "images", "alumni-platform/feed")
 	if err != nil {
-		return utils.ErrorResponse(c, fiber.StatusInternalServerError, err.Error())
+		return respondServiceError(c, err, fiber.StatusInternalServerError)
 	}
 
 	// Also support legacy single "image" field for backward compatibility
 	if len(imageURLs) == 0 {
 		imageURL, err := uploadFileIfPresent(c, "image", "alumni-platform/feed")
 		if err != nil {
-			return utils.ErrorResponse(c, fiber.StatusInternalServerError, err.Error())
+			return respondServiceError(c, err, fiber.StatusInternalServerError)
 		}
 		if imageURL != "" {
 			imageURLs = []string{imageURL}
@@ -100,14 +100,14 @@ func (ctrl *FeedController) UpdatePost(c *fiber.Ctx) error {
 
 	imageURLs, err := uploadFilesIfPresent(c, "images", "alumni-platform/feed")
 	if err != nil {
-		return utils.ErrorResponse(c, fiber.StatusInternalServerError, err.Error())
+		return respondServiceError(c, err, fiber.StatusInternalServerError)
 	}
 
 	// Also support legacy single "image" field for backward compatibility
 	if len(imageURLs) == 0 {
 		imageURL, err := uploadFileIfPresent(c, "image", "alumni-platform/feed")
 		if err != nil {
-			return utils.ErrorResponse(c, fiber.StatusInternalServerError, err.Error())
+			return respondServiceError(c, err, fiber.StatusInternalServerError)
 		}
 		if imageURL != "" {
 			imageURLs = []string{imageURL}

@@ -5,6 +5,7 @@ import (
 	"github.com/reganputra/skripsi-backend/constant"
 	"github.com/reganputra/skripsi-backend/models"
 	"github.com/reganputra/skripsi-backend/repository"
+	"github.com/reganputra/skripsi-backend/utils"
 )
 
 // ApplyUserPicture promotes profile.ProfilePicture to user.PictureURL and nils
@@ -27,18 +28,9 @@ func ApplyUserPicture(user *models.User) {
 	}
 }
 
-// TruncateText shortens s to at most max runes, appending an ellipsis when
-// truncated. It is the single canonical implementation previously duplicated
-// as truncate (notification_service) and truncateNotifyText (admin_service).
+// TruncateText delegates to the single canonical implementation in utils.TruncateText (L-3).
 func TruncateText(s string, max int) string {
-	runes := []rune(s)
-	if len(runes) <= max {
-		return s
-	}
-	if max <= 3 {
-		return string(runes[:max])
-	}
-	return string(runes[:max-3]) + "..."
+	return utils.TruncateText(s, max)
 }
 
 // IsOwnerOrAdmin reports whether userID is the content owner (ownerID) or has RoleAdmin.

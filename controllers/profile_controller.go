@@ -131,7 +131,7 @@ func (ctrl *ProfileController) CreateProfile(c *fiber.Ctx) error {
 
 	pictureURL, err := uploadFileIfPresent(c, "picture", "alumni-platform/profiles")
 	if err != nil {
-		return utils.ErrorResponse(c, fiber.StatusInternalServerError, err.Error())
+		return respondServiceError(c, err, fiber.StatusInternalServerError)
 	}
 
 	yearEnroll := parseOptionalInt(c.FormValue("year_enroll"))
@@ -198,7 +198,7 @@ func (ctrl *ProfileController) UpdateProfile(c *fiber.Ctx) error {
 
 	pictureURL, err := uploadFileIfPresent(c, "picture", "alumni-platform/profiles")
 	if err != nil {
-		return utils.ErrorResponse(c, fiber.StatusInternalServerError, err.Error())
+		return respondServiceError(c, err, fiber.StatusInternalServerError)
 	}
 
 	salary := parseOptionalInt(c.FormValue("salary"))

@@ -32,7 +32,7 @@ func (ctrl *EventController) CreateEvent(c *fiber.Ctx) error {
 
 	photoURL, err := uploadFileIfPresent(c, "photo", "alumni-platform/events")
 	if err != nil {
-		return utils.ErrorResponse(c, fiber.StatusInternalServerError, err.Error())
+		return respondServiceError(c, err, fiber.StatusInternalServerError)
 	}
 
 	capacity := parseOptionalInt(c.FormValue("capacity"))
@@ -120,7 +120,7 @@ func (ctrl *EventController) UpdateEvent(c *fiber.Ctx) error {
 
 	photoURL, err := uploadFileIfPresent(c, "photo", "alumni-platform/events")
 	if err != nil {
-		return utils.ErrorResponse(c, fiber.StatusInternalServerError, err.Error())
+		return respondServiceError(c, err, fiber.StatusInternalServerError)
 	}
 
 	req := service.EventRequest{

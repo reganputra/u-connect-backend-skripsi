@@ -2136,7 +2136,6 @@ Endpoint khusus admin untuk mengevaluasi performa sistem rekomendasi Content-Bas
 | Method | Endpoint                      | Auth  | Description                              |
 | ------ | ----------------------------- | ----- | ---------------------------------------- |
 | GET    | `/api/admin/evaluation/cbf`   | admin | Hitung MAP untuk sistem rekomendasi CBF  |
-| GET    | `/api/admin/evaluation/cbf-no-lemma` | admin | Hitung MAP untuk sistem rekomendasi CBF tanpa Bilingual Lemmatizer |
 
 **Query Params:**
 
@@ -2751,17 +2750,6 @@ Returns the mentor's full profile including `User` and `Experiences`. Returns `4
 | ----- | ------------------------------------------------------------- | ------------------------------------------- |
 | `q`   | Custom free-text query (e.g. `python machine learning cloud`) | Student's `skills + interests` from profile |
 | `top` | Number of results to return                                   | `10`                                        |
-
----
-
-#### GET `/api/mentors/recommend-no-lemma` — Auto Recommendations (No Bilingual Lemmatizer)
-
-> Sama seperti `/recommend` tetapi menonaktifkan Bilingual Lemmatizer (dictionary mapping & rules) pada pipeline pemrosesan teks. Berguna untuk membandingkan hasil rekomendasi secara langsung.
-
-**Query params & Response:** Sama seperti `/recommend`.
-
----
-
 
 **How it works:**
 

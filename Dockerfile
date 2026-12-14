@@ -5,20 +5,26 @@ WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
 
-# Copy source and build
+# Copy source and build server + migration CLI
 COPY . .
 RUN CGO_ENABLED=0 GOOS=linux GOARCH=amd64 \
-    go build -ldflags="-s -w" -o /server ./main.go
+    go build -ldflags="-s -w" -o /server ./main.go && \
+    CGO_ENABLED=0 GOOS=linux GOARCH=amd64 \
+    go build -ldflags="-s -w" -o /migrate ./cmd/migrate
 
-FROM alpine:3.18
-RUN apk add --no-cache ca-certificates
-WORKDIR /
-COPY --from=builder /server /server
+FROM alpine:3.20
+RUN apk add --no-cache ca-certificates && \
+    adduser -D -H -u 10001 appuser
+WORKDIR /app
+COPY --from=builder /server /app/server
+COPY --from=builder /migrate /app/migrate
+RUN chown -R appuser:appuser /app
 
-# Expose the default port (can be overridden by env var at runtime)
+USER appuser
+
+# Expose the default port (can be overridden by PORT / APP_PORT at runtime)
 EXPOSE 8080
 
-# Recommended runtime env: let the platform provide `PORT` or `APP_PORT`.
 ENV APP_PORT=8080
 
-CMD ["/server"]
+CMD ["/app/server"]
