@@ -79,8 +79,8 @@ APP_PORT=8080
 JWT_SECRET=your_secret_key
 CLOUDINARY_URL=cloudinary://api_key:api_secret@cloud_name
 
-# CORS — comma-separated origins (* = allow all, use specific origins in production)
-CORS_ALLOWED_ORIGINS=*
+# CORS — comma-separated origins (use explicit origins when credentials/cookies are enabled)
+CORS_ALLOWED_ORIGINS=https://app.example.com,https://admin.example.com
 
 # Admin seeder — runs once on startup if no admin exists
 ADMIN_EMAIL=admin@yourapp.com

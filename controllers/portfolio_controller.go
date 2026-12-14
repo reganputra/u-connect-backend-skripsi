@@ -22,7 +22,7 @@ func (ctrl *PortfolioController) CreatePortfolioItem(c *fiber.Ctx) error {
 
 	mediaURL, err := uploadFileIfPresent(c, "media", "alumni-platform/portfolio")
 	if err != nil {
-		return utils.ErrorResponse(c, fiber.StatusInternalServerError, err.Error())
+		return respondServiceError(c, err, fiber.StatusInternalServerError)
 	}
 
 	req := service.PortfolioItemRequest{
@@ -72,7 +72,7 @@ func (ctrl *PortfolioController) UpdatePortfolioItem(c *fiber.Ctx) error {
 
 	mediaURL, err := uploadFileIfPresent(c, "media", "alumni-platform/portfolio")
 	if err != nil {
-		return utils.ErrorResponse(c, fiber.StatusInternalServerError, err.Error())
+		return respondServiceError(c, err, fiber.StatusInternalServerError)
 	}
 
 	req := service.PortfolioItemRequest{

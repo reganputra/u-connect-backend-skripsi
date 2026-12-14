@@ -3,8 +3,10 @@ package utils
 import (
 	"context"
 	"fmt"
+	"io"
 	"log"
 	"mime/multipart"
+	"net/http"
 	"net/url"
 	"path"
 	"strings"
@@ -15,8 +17,103 @@ import (
 	"github.com/cloudinary/cloudinary-go/v2/api/uploader"
 )
 
-// UploadImage mengunggah file gambar ke Cloudinary (hanya jpg/jpeg/png/webp).
+const (
+	// MaxImageUploadBytes caps image uploads to 5 MB before calling Cloudinary (L-4).
+	MaxImageUploadBytes int64 = 5 << 20
+	// MaxRawFileUploadBytes caps raw/document uploads (e.g. PDF resume) to 10 MB (L-4).
+	MaxRawFileUploadBytes int64 = 10 << 20
+)
+
+var allowedImageMIMEs = map[string]bool{
+	"image/jpeg": true,
+	"image/png":  true,
+	"image/webp": true,
+}
+
+var allowedRawFileMIMEs = map[string]bool{
+	"application/pdf": true,
+	"image/jpeg":      true,
+	"image/png":       true,
+	"image/webp":      true,
+	"application/zip": true, // docx/xlsx are ZIP containers when sniffed by DetectContentType
+	"application/msword": true,
+	"application/vnd.openxmlformats-officedocument.wordprocessingml.document": true,
+}
+
+// UploadValidationError is returned when a multipart upload fails size or MIME
+// checks before touching Cloudinary, so controllers map it to HTTP 400 (L-4).
+type UploadValidationError struct {
+	Message string
+}
+
+func (e *UploadValidationError) Error() string { return e.Message }
+
+// ValidateImageFile verifies size <= 5MB and sniffs the file's real MIME type
+// against image/jpeg, image/png, or image/webp before uploading (L-4).
+func ValidateImageFile(file *multipart.FileHeader) error {
+	if file == nil {
+		return &UploadValidationError{Message: "file gambar tidak valid"}
+	}
+	if file.Size <= 0 {
+		return &UploadValidationError{Message: "file gambar kosong"}
+	}
+	if file.Size > MaxImageUploadBytes {
+		return &UploadValidationError{Message: "ukuran gambar maksimal 5MB"}
+	}
+	detected, err := sniffMultipartMIME(file)
+	if err != nil {
+		return &UploadValidationError{Message: "gagal membaca file gambar"}
+	}
+	if !allowedImageMIMEs[detected] {
+		return &UploadValidationError{Message: "format gambar tidak didukung: hanya jpg, png, atau webp"}
+	}
+	return nil
+}
+
+// ValidateRawFile verifies size <= 10MB and sniffs allowed document/image MIME types (L-4).
+func ValidateRawFile(file *multipart.FileHeader) error {
+	if file == nil {
+		return &UploadValidationError{Message: "file tidak valid"}
+	}
+	if file.Size <= 0 {
+		return &UploadValidationError{Message: "file kosong"}
+	}
+	if file.Size > MaxRawFileUploadBytes {
+		return &UploadValidationError{Message: "ukuran file maksimal 10MB"}
+	}
+	detected, err := sniffMultipartMIME(file)
+	if err != nil {
+		return &UploadValidationError{Message: "gagal membaca file"}
+	}
+	if !allowedRawFileMIMEs[detected] {
+		return &UploadValidationError{Message: "format file tidak didukung"}
+	}
+	return nil
+}
+
+func sniffMultipartMIME(file *multipart.FileHeader) (string, error) {
+	src, err := file.Open()
+	if err != nil {
+		return "", err
+	}
+	defer src.Close()
+
+	buf := make([]byte, 512)
+	n, readErr := src.Read(buf)
+	if readErr != nil && readErr != io.EOF {
+		return "", readErr
+	}
+	return http.DetectContentType(buf[:n]), nil
+}
+
+// UploadImage memvalidasi ukuran & MIME (jpg/png/webp, <=5MB) lalu mengunggah ke Cloudinary (L-4).
 func UploadImage(cld *cloudinary.Cloudinary, file *multipart.FileHeader, folder string) (string, error) {
+	if err := ValidateImageFile(file); err != nil {
+		return "", err
+	}
+	if cld == nil {
+		return "", fmt.Errorf("cloudinary client is not initialized")
+	}
 	src, err := file.Open()
 	if err != nil {
 		return "", fmt.Errorf("gagal membuka file: %w", err)
@@ -38,8 +135,14 @@ func UploadImage(cld *cloudinary.Cloudinary, file *multipart.FileHeader, folder 
 	return uploadResult.SecureURL, nil
 }
 
-// UploadFile mengunggah file jenis apa pun ke Cloudinary (tanpa batasan format).
+// UploadFile memvalidasi ukuran & MIME file lalu mengunggah ke Cloudinary (L-4).
 func UploadFile(cld *cloudinary.Cloudinary, file *multipart.FileHeader, folder string) (string, error) {
+	if err := ValidateRawFile(file); err != nil {
+		return "", err
+	}
+	if cld == nil {
+		return "", fmt.Errorf("cloudinary client is not initialized")
+	}
 	src, err := file.Open()
 	if err != nil {
 		return "", fmt.Errorf("gagal membuka file: %w", err)

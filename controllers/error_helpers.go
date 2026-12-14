@@ -26,6 +26,10 @@ func mapServiceErrorStatus(err error, fallbackStatus int) int {
 	if errors.As(err, &timeErr) {
 		return fiber.StatusBadRequest
 	}
+	var uploadErr *utils.UploadValidationError
+	if errors.As(err, &uploadErr) {
+		return fiber.StatusBadRequest
+	}
 	var lockedErr *service.ResetLockedError
 	if errors.As(err, &lockedErr) {
 		return fiber.StatusTooManyRequests

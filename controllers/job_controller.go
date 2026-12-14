@@ -32,7 +32,7 @@ func (ctrl *JobController) CreateJobHandler(c *fiber.Ctx) error {
 
 	imageURL, err := uploadFileIfPresent(c, "image", "alumni-platform/jobs")
 	if err != nil {
-		return utils.ErrorResponse(c, fiber.StatusInternalServerError, err.Error())
+		return respondServiceError(c, err, fiber.StatusInternalServerError)
 	}
 
 	req := service.JobRequest{
@@ -108,7 +108,7 @@ func (ctrl *JobController) UpdateJobHandler(c *fiber.Ctx) error {
 
 	imageURL, err := uploadFileIfPresent(c, "image", "alumni-platform/jobs")
 	if err != nil {
-		return utils.ErrorResponse(c, fiber.StatusInternalServerError, err.Error())
+		return respondServiceError(c, err, fiber.StatusInternalServerError)
 	}
 
 	req := service.JobRequest{
@@ -164,7 +164,7 @@ func (ctrl *JobController) ApplyForJobHandler(c *fiber.Ctx) error {
 
 	resumeURL, err := uploadRawFileIfPresent(c, "resume", "alumni-platform/resumes")
 	if err != nil {
-		return utils.ErrorResponse(c, fiber.StatusInternalServerError, err.Error())
+		return respondServiceError(c, err, fiber.StatusInternalServerError)
 	}
 	usedResumeURLFallback := false
 	if resumeURL == "" {

@@ -31,7 +31,7 @@ func (ctrl *GroupController) CreateGroup(c *fiber.Ctx) error {
 	}
 	bannerURL, err := uploadFileIfPresent(c, "banner", "alumni-platform/groups/banners")
 	if err != nil {
-		return utils.ErrorResponse(c, fiber.StatusInternalServerError, err.Error())
+		return respondServiceError(c, err, fiber.StatusInternalServerError)
 	}
 	req := service.GroupRequest{
 		Category:    category,
@@ -98,7 +98,7 @@ func (ctrl *GroupController) UpdateGroup(c *fiber.Ctx) error {
 	}
 	bannerURL, err := uploadFileIfPresent(c, "banner", "alumni-platform/groups/banners")
 	if err != nil {
-		return utils.ErrorResponse(c, fiber.StatusInternalServerError, err.Error())
+		return respondServiceError(c, err, fiber.StatusInternalServerError)
 	}
 	req := service.GroupRequest{
 		Category:    c.FormValue("category"),
@@ -231,14 +231,14 @@ func (ctrl *GroupController) CreateGroupArticle(c *fiber.Ctx) error {
 
 	mediaURLs, err := uploadFilesIfPresent(c, "medias", "alumni-platform/groups/articles")
 	if err != nil {
-		return utils.ErrorResponse(c, fiber.StatusInternalServerError, err.Error())
+		return respondServiceError(c, err, fiber.StatusInternalServerError)
 	}
 
 	// Also support legacy single "media" field for backward compatibility
 	if len(mediaURLs) == 0 {
 		mediaURL, err := uploadFileIfPresent(c, "media", "alumni-platform/groups/articles")
 		if err != nil {
-			return utils.ErrorResponse(c, fiber.StatusInternalServerError, err.Error())
+			return respondServiceError(c, err, fiber.StatusInternalServerError)
 		}
 		if mediaURL != "" {
 			mediaURLs = []string{mediaURL}
@@ -283,14 +283,14 @@ func (ctrl *GroupController) UpdateGroupArticle(c *fiber.Ctx) error {
 
 	mediaURLs, err := uploadFilesIfPresent(c, "medias", "alumni-platform/groups/articles")
 	if err != nil {
-		return utils.ErrorResponse(c, fiber.StatusInternalServerError, err.Error())
+		return respondServiceError(c, err, fiber.StatusInternalServerError)
 	}
 
 	// Also support legacy single "media" field for backward compatibility
 	if len(mediaURLs) == 0 {
 		mediaURL, err := uploadFileIfPresent(c, "media", "alumni-platform/groups/articles")
 		if err != nil {
-			return utils.ErrorResponse(c, fiber.StatusInternalServerError, err.Error())
+			return respondServiceError(c, err, fiber.StatusInternalServerError)
 		}
 		if mediaURL != "" {
 			mediaURLs = []string{mediaURL}

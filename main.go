@@ -15,12 +15,12 @@ import (
 
 	"github.com/gofiber/fiber/v2"
 	"github.com/gofiber/fiber/v2/middleware/cors"
-	"github.com/gofiber/fiber/v2/middleware/logger"
 	"github.com/gofiber/fiber/v2/middleware/recover"
 	"github.com/reganputra/skripsi-backend/config"
 	"github.com/reganputra/skripsi-backend/container"
 	"github.com/reganputra/skripsi-backend/controllers"
 	"github.com/reganputra/skripsi-backend/metrics"
+	"github.com/reganputra/skripsi-backend/middleware"
 	"github.com/reganputra/skripsi-backend/routes"
 	"github.com/reganputra/skripsi-backend/scheduler"
 	"github.com/reganputra/skripsi-backend/utils"
@@ -34,8 +34,9 @@ func main() {
 
 	// Load environment variables from .env file
 	utils.LoadEnvFile(".env")
+	structuredLogger := middleware.InitStructuredLogger()
 
-	// Validate required environment variables before starting (M-5 fail-fast).
+	// Validate required environment variables before starting (M-5 / L-5 fail-fast).
 	if err := utils.ValidateRequiredEnv(); err != nil {
 		log.Fatalf("❌ %v", err)
 	}
@@ -82,6 +83,7 @@ func main() {
 	// ── Fiber app ─────────────────────────────────────────────────────────────
 	app := fiber.New(fiber.Config{
 		AppName:      "Alumni Community Platform API v1.0",
+		BodyLimit:    10 << 20, // 10 MB (L-1)
 		ReadTimeout:  15 * time.Second,
 		WriteTimeout: 15 * time.Second,
 		IdleTimeout:  60 * time.Second,
@@ -97,7 +99,9 @@ func main() {
 		},
 	}))
 
-	app.Use(logger.New())
+	app.Use(middleware.RequestID())
+	app.Use(middleware.SecurityHeaders())
+	app.Use(middleware.RequestLogger(structuredLogger))
 
 	// ── CORS ──────────────────────────────────────────────────────────────────
 	allowedOrigins := os.Getenv("CORS_ALLOWED_ORIGINS")

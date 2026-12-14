@@ -7,7 +7,7 @@ import (
 )
 
 func RegisterAuthRoutes(app *fiber.App, ctrl *controllers.AuthController) {
-	auth := app.Group("/api/auth")
+	auth := app.Group("/api/auth", middleware.AuthRateLimiter())
 	auth.Post("/register", ctrl.Register)
 	auth.Post("/login", ctrl.Login)
 	auth.Post("/refresh", ctrl.Refresh)
@@ -15,6 +15,6 @@ func RegisterAuthRoutes(app *fiber.App, ctrl *controllers.AuthController) {
 
 	api := app.Group("/api")
 	api.Get("/me", middleware.Protected(), ctrl.Me)
-	api.Post("/auth/change-password", middleware.Protected(), ctrl.ChangePassword)
-	api.Post("/auth/logout", middleware.Protected(), ctrl.Logout)
+	api.Post("/auth/change-password", middleware.AuthRateLimiter(), middleware.Protected(), ctrl.ChangePassword)
+	api.Post("/auth/logout", middleware.AuthRateLimiter(), middleware.Protected(), ctrl.Logout)
 }

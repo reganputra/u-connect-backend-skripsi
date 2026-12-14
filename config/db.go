@@ -16,7 +16,12 @@ var DB *gorm.DB
 
 func ConnectDB() {
 	dsn := strings.TrimSpace(utils.GetEnv("DATABASE_URL", ""))
+	pgBouncer := strings.EqualFold(strings.TrimSpace(utils.GetEnv("PGBOUNCER", "")), "true")
+
 	if dsn == "" {
+		if strings.EqualFold(strings.TrimSpace(utils.GetEnv("APP_ENV", "")), "production") {
+			log.Fatal("❌ DATABASE_URL must be set when APP_ENV=production")
+		}
 		host := utils.GetEnv("DB_HOST", "localhost")
 		port := utils.GetEnv("DB_PORT", "5432")
 		user := utils.GetEnv("DB_USER", "postgres")
@@ -35,7 +40,9 @@ func ConnectDB() {
 			if query.Get("sslmode") == "" {
 				query.Set("sslmode", "require")
 			}
-			if query.Get("pgbouncer") == "" {
+			if strings.EqualFold(query.Get("pgbouncer"), "true") {
+				pgBouncer = true
+			} else if pgBouncer {
 				query.Set("pgbouncer", "true")
 			}
 			parsed.RawQuery = query.Encode()
@@ -45,7 +52,7 @@ func ConnectDB() {
 
 	db, err := gorm.Open(postgres.New(postgres.Config{
 		DSN:                  dsn,
-		PreferSimpleProtocol: true,
+		PreferSimpleProtocol: pgBouncer,
 	}), &gorm.Config{})
 	if err != nil {
 		log.Fatalf("❌ Failed to connect to database: %v", err)
