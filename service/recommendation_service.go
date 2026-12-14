@@ -1,14 +1,20 @@
 package service
 
 import (
+	"context"
+	"log"
 	"sort"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/redis/go-redis/v9"
 	"github.com/reganputra/skripsi-backend/repository"
 	"github.com/reganputra/skripsi-backend/utils"
+	"golang.org/x/sync/singleflight"
 )
+
+const recommendationInvalidateChannel = "uconnect:recommend:invalidate:v1"
 
 // RecommendResult holds a mentor profile + their similarity score against the query.
 type RecommendResult struct {
@@ -42,10 +48,7 @@ func toSet(tokens []string) map[string]struct{} {
 
 // deduplicateInterests returns only the items in interests that are NOT already
 // present in skills (case-insensitive, comma-separated input).
-// This prevents LinkedIn-imported profiles where skills == interests from
-// doubling every token and biasing the TF-IDF vector.
 func deduplicateInterests(skills, interests string) string {
-	// Build a set of skill items (lowercased, trimmed)
 	skillSet := make(map[string]struct{})
 	for _, item := range strings.Split(skills, ",") {
 		norm := strings.ToLower(strings.TrimSpace(item))
@@ -53,7 +56,6 @@ func deduplicateInterests(skills, interests string) string {
 			skillSet[norm] = struct{}{}
 		}
 	}
-	// Keep only interest items not already covered by skills
 	unique := make([]string, 0)
 	for _, item := range strings.Split(interests, ",") {
 		trimmed := strings.TrimSpace(item)
@@ -70,7 +72,8 @@ func deduplicateInterests(skills, interests string) string {
 // RecommendationService computes mentor recommendations using TF-IDF + Cosine Similarity.
 type RecommendationService interface {
 	RecommendMentors(studentText string, topN int) ([]RecommendResult, error)
-	RecommendMentorsWithoutLemmatizer(studentText string, topN int) ([]RecommendResult, error)
+	InvalidateCorpus()
+	Close()
 }
 
 // corpusCacheSnapshot is a consistent point-in-time read of all corpus cache fields.
@@ -83,7 +86,7 @@ type corpusCacheSnapshot struct {
 }
 
 // corpusCache holds pre-built, pre-normalized mentor vectors.
-// Invalidated after cacheTTL; thread-safe via RWMutex.
+// Invalidated after cacheTTL or explicitly via InvalidateCorpus; thread-safe via RWMutex.
 type corpusCache struct {
 	mu             sync.RWMutex
 	docs           []repository.MentorDoc
@@ -92,23 +95,100 @@ type corpusCache struct {
 	idf            map[string]float64   // corpus-level IDF (mentor docs only)
 	normalizedVecs []map[string]float64 // L2-normalized TF-IDF vectors per mentor
 	loadedAt       time.Time
+	gen            uint64 // incremented on every invalidation to prevent stale singleflight write-backs
 }
 
 const cacheTTL = 5 * time.Minute
 
-// minScore adalah ambang batas minimum cosine similarity agar seorang mentor
-// diikutsertakan dalam hasil rekomendasi. Mentor dengan skor di bawah nilai ini
-// dianggap tidak memiliki relevansi semantik yang cukup dengan profil mahasiswa.
+// minScore is the minimum cosine similarity threshold for mentor recommendations.
 const minScore = 0.1
 
 type recommendationService struct {
-	mentorRepo   repository.MentorRepository
-	cache        corpusCache
-	cacheNoLemma corpusCache
+	mentorRepo repository.MentorRepository
+	cache      corpusCache
+	sfGroup    singleflight.Group
+
+	redis        *redis.Client
+	subscription *redis.PubSub
+	cancel       context.CancelFunc
+	closeOnce    sync.Once
+	wg           sync.WaitGroup
 }
 
 func NewRecommendationService(mentorRepo repository.MentorRepository) RecommendationService {
 	return &recommendationService{mentorRepo: mentorRepo}
+}
+
+// NewRecommendationServiceWithRedis wires cross-replica cache invalidation over
+// Redis Pub/Sub (M-2). If client is nil, operates in local-only mode.
+func NewRecommendationServiceWithRedis(ctx context.Context, mentorRepo repository.MentorRepository, client *redis.Client) RecommendationService {
+	s := &recommendationService{
+		mentorRepo: mentorRepo,
+		redis:      client,
+	}
+	if client == nil {
+		return s
+	}
+	sub := client.Subscribe(ctx, recommendationInvalidateChannel)
+	if _, err := sub.Receive(ctx); err != nil {
+		_ = sub.Close()
+		log.Printf("⚠️  Recommendation cache Redis subscribe failed (local-only): %v", err)
+		return s
+	}
+	s.subscription = sub
+	workerCtx, cancel := context.WithCancel(context.Background())
+	s.cancel = cancel
+	s.wg.Add(1)
+	go s.listenInvalidations(workerCtx)
+	return s
+}
+
+func (s *recommendationService) listenInvalidations(ctx context.Context) {
+	defer s.wg.Done()
+	ch := s.subscription.Channel()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case _, ok := <-ch:
+			if !ok {
+				return
+			}
+			s.clearLocalCaches()
+		}
+	}
+}
+
+func (s *recommendationService) clearLocalCaches() {
+	s.cache.mu.Lock()
+	s.cache.loadedAt = time.Time{}
+	s.cache.gen++
+	s.cache.mu.Unlock()
+}
+
+// InvalidateCorpus clears both local corpus caches immediately and broadcasts
+// invalidation to sibling replicas via Redis Pub/Sub when configured (M-2).
+func (s *recommendationService) InvalidateCorpus() {
+	s.clearLocalCaches()
+	if s.redis != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		if err := s.redis.Publish(ctx, recommendationInvalidateChannel, "invalidate").Err(); err != nil {
+			log.Printf("⚠️  Recommendation cache invalidation publish failed: %v", err)
+		}
+	}
+}
+
+func (s *recommendationService) Close() {
+	s.closeOnce.Do(func() {
+		if s.cancel != nil {
+			s.cancel()
+		}
+		if s.subscription != nil {
+			_ = s.subscription.Close()
+		}
+		s.wg.Wait()
+	})
 }
 
 // dotProduct computes the dot product of two sparse vectors.
@@ -121,203 +201,102 @@ func dotProduct(a, b map[string]float64) float64 {
 	return sum
 }
 
-// loadCorpus returns a consistent cache snapshot (refreshed if stale).
-// On a cache miss it: queries DB → tokenizes → builds IDF → pre-normalizes mentor vectors.
-func (s *recommendationService) loadCorpus() (corpusCacheSnapshot, error) {
-	s.cache.mu.RLock()
-	if !s.cache.loadedAt.IsZero() && time.Since(s.cache.loadedAt) < cacheTTL {
-		snap := corpusCacheSnapshot{
-			docs:           s.cache.docs,
-			texts:          s.cache.texts,
-			tokenSets:      s.cache.tokenSets,
-			idf:            s.cache.idf,
-			normalizedVecs: s.cache.normalizedVecs,
-		}
-		s.cache.mu.RUnlock()
-		return snap, nil
+func (c *corpusCache) readFresh() (corpusCacheSnapshot, uint64, bool) {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	if !c.loadedAt.IsZero() && time.Since(c.loadedAt) < cacheTTL {
+		return corpusCacheSnapshot{
+			docs:           c.docs,
+			texts:          c.texts,
+			tokenSets:      c.tokenSets,
+			idf:            c.idf,
+			normalizedVecs: c.normalizedVecs,
+		}, c.gen, true
 	}
-	s.cache.mu.RUnlock()
-
-	// Cache miss or expired — reload from DB
-	docs, err := s.mentorRepo.FindAllMentorDocs()
-	if err != nil {
-		return corpusCacheSnapshot{}, err
-	}
-	texts := make([]string, len(docs))
-	sets := make([]map[string]struct{}, len(docs))
-	corpusTokens := make([][]string, len(docs))
-	for i, d := range docs {
-		// Deduplikasi: Interests yang sudah ada di Skills dibuang
-		// agar tidak ada token yang dihitung dua kali secara redundan
-		uniqueInterests := deduplicateInterests(d.Skills, d.Interests)
-		uniqueCareerInterests := deduplicateInterests(d.Skills, d.CareerInterests)
-		// Skills diulang 2x (field boost) karena merupakan sinyal terkuat.
-		// Interests dan CareerInterests yang sudah unik disertakan 1x.
-		parts := []string{
-			d.Skills, d.Skills,
-			uniqueInterests, uniqueCareerInterests,
-			d.MentorBio, d.Position, d.CompanyName, d.IndustryName, d.IndustryType, d.ExperienceText,
-		}
-		texts[i] = strings.Join(parts, " ")
-		corpusTokens[i] = utils.Tokenize(texts[i])
-		sets[i] = toSet(corpusTokens[i])
-	}
-
-	// Build IDF from mentor corpus only (query is NOT included — it shouldn't bias IDF)
-	idf := utils.BuildIDF(corpusTokens)
-
-	// Pre-compute and L2-normalize each mentor's TF-IDF vector once
-	normVecs := make([]map[string]float64, len(docs))
-	for i, tokens := range corpusTokens {
-		normVecs[i] = utils.L2Normalize(utils.TFIDFVector(tokens, idf))
-	}
-
-	s.cache.mu.Lock()
-	s.cache.docs = docs
-	s.cache.texts = texts
-	s.cache.tokenSets = sets
-	s.cache.idf = idf
-	s.cache.normalizedVecs = normVecs
-	s.cache.loadedAt = time.Now()
-	s.cache.mu.Unlock()
-
-	return corpusCacheSnapshot{
-		docs:           docs,
-		texts:          texts,
-		tokenSets:      sets,
-		idf:            idf,
-		normalizedVecs: normVecs,
-	}, nil
+	return corpusCacheSnapshot{}, c.gen, false
 }
 
-// loadCorpusNoLemma returns a consistent cache snapshot for non-lemmatized corpus.
-func (s *recommendationService) loadCorpusNoLemma() (corpusCacheSnapshot, error) {
-	s.cacheNoLemma.mu.RLock()
-	if !s.cacheNoLemma.loadedAt.IsZero() && time.Since(s.cacheNoLemma.loadedAt) < cacheTTL {
-		snap := corpusCacheSnapshot{
-			docs:           s.cacheNoLemma.docs,
-			texts:          s.cacheNoLemma.texts,
-			tokenSets:      s.cacheNoLemma.tokenSets,
-			idf:            s.cacheNoLemma.idf,
-			normalizedVecs: s.cacheNoLemma.normalizedVecs,
-		}
-		s.cacheNoLemma.mu.RUnlock()
+// loadCorpusWith prevents cache thundering herds using double-checked locking
+// and singleflight.Group so concurrent expired-cache hits share a single DB query (M-2).
+func (s *recommendationService) loadCorpusWith(cache *corpusCache, sfKey string, tokenize func(string) []string) (corpusCacheSnapshot, error) {
+	if snap, _, ok := cache.readFresh(); ok {
 		return snap, nil
 	}
-	s.cacheNoLemma.mu.RUnlock()
 
-	// Cache miss or expired — reload from DB
-	docs, err := s.mentorRepo.FindAllMentorDocs()
+	val, err, _ := s.sfGroup.Do(sfKey, func() (any, error) {
+		// Double-check after entering singleflight in case a concurrent load just completed.
+		if snap, _, ok := cache.readFresh(); ok {
+			return snap, nil
+		}
+		_, startGen, _ := cache.readFresh()
+
+		docs, err := s.mentorRepo.FindAllMentorDocs()
+		if err != nil {
+			return corpusCacheSnapshot{}, err
+		}
+
+		texts := make([]string, len(docs))
+		sets := make([]map[string]struct{}, len(docs))
+		corpusTokens := make([][]string, len(docs))
+		for i, d := range docs {
+			uniqueInterests := deduplicateInterests(d.Skills, d.Interests)
+			uniqueCareerInterests := deduplicateInterests(d.Skills, d.CareerInterests)
+			parts := []string{
+				d.Skills, d.Skills,
+				uniqueInterests, uniqueCareerInterests,
+				d.MentorBio, d.Position, d.CompanyName, d.IndustryName, d.IndustryType, d.ExperienceText,
+			}
+			texts[i] = strings.Join(parts, " ")
+			corpusTokens[i] = tokenize(texts[i])
+			sets[i] = toSet(corpusTokens[i])
+		}
+
+		idf := utils.BuildIDF(corpusTokens)
+		normVecs := make([]map[string]float64, len(docs))
+		for i, tokens := range corpusTokens {
+			normVecs[i] = utils.L2Normalize(utils.TFIDFVector(tokens, idf))
+		}
+
+		snap := corpusCacheSnapshot{
+			docs:           docs,
+			texts:          texts,
+			tokenSets:      sets,
+			idf:            idf,
+			normalizedVecs: normVecs,
+		}
+
+		cache.mu.Lock()
+		// Only cache if no invalidation occurred while the DB query was in flight.
+		if cache.gen == startGen {
+			cache.docs = docs
+			cache.texts = texts
+			cache.tokenSets = sets
+			cache.idf = idf
+			cache.normalizedVecs = normVecs
+			cache.loadedAt = time.Now()
+		}
+		cache.mu.Unlock()
+
+		return snap, nil
+	})
 	if err != nil {
 		return corpusCacheSnapshot{}, err
 	}
-	texts := make([]string, len(docs))
-	sets := make([]map[string]struct{}, len(docs))
-	corpusTokens := make([][]string, len(docs))
-	for i, d := range docs {
-		uniqueInterests := deduplicateInterests(d.Skills, d.Interests)
-		uniqueCareerInterests := deduplicateInterests(d.Skills, d.CareerInterests)
-		parts := []string{
-			d.Skills, d.Skills,
-			uniqueInterests, uniqueCareerInterests,
-			d.MentorBio, d.Position, d.CompanyName, d.IndustryName, d.IndustryType, d.ExperienceText,
-		}
-		texts[i] = strings.Join(parts, " ")
-		corpusTokens[i] = utils.TokenizeWithoutLemmatizer(texts[i])
-		sets[i] = toSet(corpusTokens[i])
-	}
+	return val.(corpusCacheSnapshot), nil
+}
 
-	idf := utils.BuildIDF(corpusTokens)
-
-	normVecs := make([]map[string]float64, len(docs))
-	for i, tokens := range corpusTokens {
-		normVecs[i] = utils.L2Normalize(utils.TFIDFVector(tokens, idf))
-	}
-
-	s.cacheNoLemma.mu.Lock()
-	s.cacheNoLemma.docs = docs
-	s.cacheNoLemma.texts = texts
-	s.cacheNoLemma.tokenSets = sets
-	s.cacheNoLemma.idf = idf
-	s.cacheNoLemma.normalizedVecs = normVecs
-	s.cacheNoLemma.loadedAt = time.Now()
-	s.cacheNoLemma.mu.Unlock()
-
-	return corpusCacheSnapshot{
-		docs:           docs,
-		texts:          texts,
-		tokenSets:      sets,
-		idf:            idf,
-		normalizedVecs: normVecs,
-	}, nil
+func (s *recommendationService) loadCorpus() (corpusCacheSnapshot, error) {
+	return s.loadCorpusWith(&s.cache, "corpus_lemma", utils.Tokenize)
 }
 
 func (s *recommendationService) RecommendMentors(studentText string, topN int) ([]RecommendResult, error) {
-	cleanedQuery := strings.TrimSpace(studentText)
-
-	// ── Step 1: Load mentor corpus (from cache or DB) ─────────────────────────
-	snap, err := s.loadCorpus()
-	if err != nil {
-		return nil, err
-	}
-	if len(snap.docs) == 0 {
-		return []RecommendResult{}, nil
-	}
-
-	// ── Step 2: Vectorize student query ───────────────────────────────────────
-	studentTokens := utils.Tokenize(cleanedQuery)
-	studentVec := utils.L2Normalize(utils.TFIDFVector(studentTokens, snap.idf))
-
-	// ── Step 3: Score each mentor ─────────────────────────────────────────────
-	results := make([]RecommendResult, len(snap.docs))
-	for i, doc := range snap.docs {
-		textScore := dotProduct(studentVec, snap.normalizedVecs[i])
-
-		results[i] = RecommendResult{
-			UserID:          doc.UserID,
-			Name:            doc.Name,
-			ProfilePicture:  doc.ProfilePicture,
-			MentorBio:       doc.MentorBio,
-			Skills:          doc.Skills,
-			Interests:       doc.Interests,
-			CareerInterests: doc.CareerInterests,
-			Position:        doc.Position,
-			CompanyName:     doc.CompanyName,
-			IndustryName:    doc.IndustryName,
-			IndustryType:    doc.IndustryType,
-			YearsExperience: doc.YearsExperience,
-			ScoreBreakdown: map[string]float64{
-				"text_similarity": textScore,
-			},
-			MentorQuota:     doc.MentorQuota,
-			SimilarityScore: textScore,
-		}
-	}
-
-	// Filter mentor dengan skor di bawah threshold minimum
-	filtered := results[:0]
-	for _, r := range results {
-		if r.SimilarityScore >= minScore {
-			filtered = append(filtered, r)
-		}
-	}
-	results = filtered
-
-	sort.Slice(results, func(i, j int) bool {
-		return results[i].SimilarityScore > results[j].SimilarityScore
-	})
-
-	if topN > 0 && topN < len(results) {
-		results = results[:topN]
-	}
-
-	return results, nil
+	return s.recommend(studentText, topN, s.loadCorpus, utils.Tokenize)
 }
 
-func (s *recommendationService) RecommendMentorsWithoutLemmatizer(studentText string, topN int) ([]RecommendResult, error) {
+func (s *recommendationService) recommend(studentText string, topN int, load func() (corpusCacheSnapshot, error), tokenize func(string) []string) ([]RecommendResult, error) {
 	cleanedQuery := strings.TrimSpace(studentText)
 
-	snap, err := s.loadCorpusNoLemma()
+	snap, err := load()
 	if err != nil {
 		return nil, err
 	}
@@ -325,7 +304,7 @@ func (s *recommendationService) RecommendMentorsWithoutLemmatizer(studentText st
 		return []RecommendResult{}, nil
 	}
 
-	studentTokens := utils.TokenizeWithoutLemmatizer(cleanedQuery)
+	studentTokens := tokenize(cleanedQuery)
 	studentVec := utils.L2Normalize(utils.TFIDFVector(studentTokens, snap.idf))
 
 	results := make([]RecommendResult, len(snap.docs))
@@ -353,7 +332,6 @@ func (s *recommendationService) RecommendMentorsWithoutLemmatizer(studentText st
 		}
 	}
 
-	// Filter mentor dengan skor di bawah threshold minimum
 	filtered := results[:0]
 	for _, r := range results {
 		if r.SimilarityScore >= minScore {

@@ -8,6 +8,7 @@ import (
 
 	"github.com/reganputra/skripsi-backend/config"
 	"github.com/reganputra/skripsi-backend/constant"
+	"github.com/reganputra/skripsi-backend/dto"
 	"github.com/reganputra/skripsi-backend/models"
 	"github.com/reganputra/skripsi-backend/repository"
 	"github.com/reganputra/skripsi-backend/utils"
@@ -31,19 +32,23 @@ type CommentNode struct {
 }
 
 type PostDetailResponse struct {
-	ID        uint              `json:"id"`
-	UserID    uint              `json:"user_id"`
-	User      models.User       `json:"user"`
-	Category  *string           `json:"category"`
-	Title     string            `json:"title"`
-	Content   string            `json:"content"`
-	ImageURL  *string           `json:"image_url"` // deprecated, kept for backward compatibility
-	ImageURLs []string          `json:"image_urls"`
-	Reactions []models.Reaction `json:"reactions"`
-	Votes     []models.Vote     `json:"votes"`
-	Comments  []*CommentNode    `json:"comments"`
-	CreatedAt time.Time         `json:"created_at"`
-	UpdatedAt time.Time         `json:"updated_at"`
+	ID                uint               `json:"id"`
+	UserID            uint               `json:"user_id"`
+	User              models.User        `json:"user"`
+	Category          *string            `json:"category"`
+	Title             string             `json:"title"`
+	Content           string             `json:"content"`
+	ImageURL          *string            `json:"image_url"` // deprecated, kept for backward compatibility
+	ImageURLs         []string           `json:"image_urls"`
+	Reactions         []models.Reaction  `json:"reactions"`
+	Votes             []models.Vote      `json:"votes"`
+	ReactionCount     int64              `json:"reaction_count"`
+	VoteScore         int64              `json:"vote_score"`
+	CommentCount      int64              `json:"comment_count"`
+	Comments          []*CommentNode     `json:"comments"`
+	CommentPagination dto.PaginationMeta `json:"comment_pagination"`
+	CreatedAt         time.Time          `json:"created_at"`
+	UpdatedAt         time.Time          `json:"updated_at"`
 }
 
 // PostListItem is a lightweight summary for the feed list — shows counts only.
@@ -137,6 +142,7 @@ type FeedService interface {
 	CreatePost(userID uint, req PostRequest) (*models.Post, error)
 	GetPosts(page, limit int) ([]*PostListItem, int64, error)
 	GetPostByID(id uint) (*PostDetailResponse, error)
+	GetPostByIDPaginated(id uint, commentPage, commentLimit int) (*PostDetailResponse, error)
 	UpdatePost(userID uint, postID uint, req PostRequest) (*models.Post, error)
 	DeletePost(userID uint, postID uint) error
 
@@ -240,20 +246,46 @@ func (s *feedService) GetPosts(page, limit int) ([]*PostListItem, int64, error) 
 	return result, total, nil
 }
 
+const (
+	defaultCommentPage  = 1
+	defaultCommentLimit = 20
+	maxCommentLimit     = 50
+)
+
 func (s *feedService) GetPostByID(id uint) (*PostDetailResponse, error) {
+	return s.GetPostByIDPaginated(id, defaultCommentPage, defaultCommentLimit)
+}
+
+func (s *feedService) GetPostByIDPaginated(id uint, commentPage, commentLimit int) (*PostDetailResponse, error) {
+	if commentPage < 1 {
+		commentPage = defaultCommentPage
+	}
+	if commentLimit < 1 {
+		commentLimit = defaultCommentLimit
+	}
+	if commentLimit > maxCommentLimit {
+		commentLimit = maxCommentLimit
+	}
+
 	var post *models.Post
 	var comments []models.Comment
-	var postErr, commErr error
+	var commentTotal int64
+	var reactionCount, voteScore, totalComments int64
+	var postErr, commErr, countErr error
 
 	var wg sync.WaitGroup
-	wg.Add(2)
+	wg.Add(3)
 	go func() {
 		defer wg.Done()
 		post, postErr = s.postRepo.FindPostByID(id)
 	}()
 	go func() {
 		defer wg.Done()
-		comments, commErr = s.postRepo.FindAllCommentsByPostID(id)
+		comments, commentTotal, commErr = s.postRepo.FindCommentsByPostIDPaginated(id, commentPage, commentLimit)
+	}()
+	go func() {
+		defer wg.Done()
+		reactionCount, voteScore, totalComments, countErr = s.postRepo.CountPostEngagement(id)
 	}()
 	wg.Wait()
 
@@ -262,6 +294,13 @@ func (s *feedService) GetPostByID(id uint) (*PostDetailResponse, error) {
 	}
 	if commErr != nil {
 		return nil, errors.New("gagal memuat komentar")
+	}
+	if countErr != nil {
+		reactionCount = int64(len(post.Reactions))
+		totalComments = commentTotal
+		for _, v := range post.Votes {
+			voteScore += int64(v.Value)
+		}
 	}
 
 	imageURLs := []string{}
@@ -277,18 +316,34 @@ func (s *feedService) GetPostByID(id uint) (*PostDetailResponse, error) {
 		ApplyUserPicture(&comments[i].User)
 	}
 
+	totalPages := 0
+	if commentTotal > 0 {
+		totalPages = int((commentTotal + int64(commentLimit) - 1) / int64(commentLimit))
+	}
+
 	return &PostDetailResponse{
-		ID:        post.ID,
-		UserID:    post.UserID,
-		User:      post.User,
-		Category:  post.Category,
-		Title:     post.Title,
-		Content:   post.Content,
-		ImageURL:  post.ImageURL,
-		ImageURLs: imageURLs,
-		Reactions: post.Reactions,
-		Votes:     post.Votes,
-		Comments:  buildCommentTree(comments),
+		ID:            post.ID,
+		UserID:        post.UserID,
+		User:          post.User,
+		Category:      post.Category,
+		Title:         post.Title,
+		Content:       post.Content,
+		ImageURL:      post.ImageURL,
+		ImageURLs:     imageURLs,
+		Reactions:     post.Reactions,
+		Votes:         post.Votes,
+		ReactionCount: reactionCount,
+		VoteScore:     voteScore,
+		CommentCount:  totalComments,
+		Comments:      buildCommentTree(comments),
+		CommentPagination: dto.PaginationMeta{
+			Total:      commentTotal,
+			Page:       commentPage,
+			Limit:      commentLimit,
+			TotalPages: totalPages,
+			HasNext:    commentPage < totalPages,
+			HasPrev:    commentPage > 1,
+		},
 		CreatedAt: post.CreatedAt,
 		UpdatedAt: post.UpdatedAt,
 	}, nil

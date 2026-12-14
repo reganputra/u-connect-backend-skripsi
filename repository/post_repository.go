@@ -14,11 +14,18 @@ type PostListRow struct {
 	VoteScore     int `gorm:"column:vote_score"`
 }
 
+const (
+	detailEngagementPreloadLimit = 100
+	commentEngagementPreloadLimit = 50
+)
+
 type PostRepository interface {
 	CreatePost(post *models.Post) error
 	FindPostsSummary(page, limit int) ([]PostListRow, int64, error)
 	FindPostByID(id uint) (*models.Post, error)
+	CountPostEngagement(postID uint) (reactionCount, voteScore, commentCount int64, err error)
 	FindAllCommentsByPostID(postID uint) ([]models.Comment, error)
+	FindCommentsByPostIDPaginated(postID uint, page, limit int) ([]models.Comment, int64, error)
 	UpdatePost(post *models.Post) error
 	DeletePost(id uint) error
 	CreatePostImage(image *models.PostImage) error
@@ -79,8 +86,12 @@ func (r *postRepository) FindPostByID(id uint) (*models.Post, error) {
 		Preload("User").
 		Preload("User.Profile").
 		Preload("Images").
-		Preload("Reactions").
-		Preload("Votes").
+		Preload("Reactions", func(db *gorm.DB) *gorm.DB {
+			return db.Order("created_at DESC").Limit(detailEngagementPreloadLimit)
+		}).
+		Preload("Votes", func(db *gorm.DB) *gorm.DB {
+			return db.Order("created_at DESC").Limit(detailEngagementPreloadLimit)
+		}).
 		First(&post, id).Error
 	if err != nil {
 		return nil, err
@@ -88,17 +99,61 @@ func (r *postRepository) FindPostByID(id uint) (*models.Post, error) {
 	return &post, nil
 }
 
+func (r *postRepository) CountPostEngagement(postID uint) (reactionCount, voteScore, commentCount int64, err error) {
+	var row struct {
+		ReactionCount int64 `gorm:"column:reaction_count"`
+		VoteScore     int64 `gorm:"column:vote_score"`
+		CommentCount  int64 `gorm:"column:comment_count"`
+	}
+	err = r.db.Raw(`
+		SELECT
+			(SELECT COUNT(*) FROM reactions WHERE post_id = ? AND deleted_at IS NULL) AS reaction_count,
+			(SELECT COALESCE(SUM(value), 0) FROM votes WHERE post_id = ? AND deleted_at IS NULL) AS vote_score,
+			(SELECT COUNT(*) FROM comments WHERE post_id = ? AND deleted_at IS NULL) AS comment_count
+	`, postID, postID, postID).Scan(&row).Error
+	return row.ReactionCount, row.VoteScore, row.CommentCount, err
+}
+
 func (r *postRepository) FindAllCommentsByPostID(postID uint) ([]models.Comment, error) {
+	comments, _, err := r.FindCommentsByPostIDPaginated(postID, 1, 50)
+	return comments, err
+}
+
+// FindCommentsByPostIDPaginated returns a bounded page of comments ordered by
+// created_at ASC with bounded reaction/vote preloads to prevent OOM on viral posts (M-3).
+func (r *postRepository) FindCommentsByPostIDPaginated(postID uint, page, limit int) ([]models.Comment, int64, error) {
+	if page < 1 {
+		page = 1
+	}
+	if limit < 1 {
+		limit = 20
+	}
+	if limit > 50 {
+		limit = 50
+	}
+
+	var total int64
+	if err := r.db.Model(&models.Comment{}).Where("post_id = ?", postID).Count(&total).Error; err != nil {
+		return nil, 0, err
+	}
+
 	var comments []models.Comment
+	offset := (page - 1) * limit
 	err := r.db.
 		Where("post_id = ?", postID).
 		Preload("User").
 		Preload("User.Profile").
-		Preload("Reactions").
-		Preload("Votes").
+		Preload("Reactions", func(db *gorm.DB) *gorm.DB {
+			return db.Order("created_at DESC").Limit(commentEngagementPreloadLimit)
+		}).
+		Preload("Votes", func(db *gorm.DB) *gorm.DB {
+			return db.Order("created_at DESC").Limit(commentEngagementPreloadLimit)
+		}).
 		Order("created_at asc").
+		Offset(offset).
+		Limit(limit).
 		Find(&comments).Error
-	return comments, err
+	return comments, total, err
 }
 
 func (r *postRepository) UpdatePost(post *models.Post) error {

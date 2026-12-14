@@ -77,7 +77,7 @@ func main() {
 	go hub.Run()
 
 	// ── Build Dependencies via Container ──────────────────────────────────────
-	c := container.Build(db, hub)
+	c := container.BuildWithRedis(db, hub, redisClient)
 
 	// ── Fiber app ─────────────────────────────────────────────────────────────
 	app := fiber.New(fiber.Config{
@@ -181,10 +181,10 @@ func main() {
 	routes.SetupDirectoryRoutes(app, c.DirectoryCtrl)
 	routes.RegisterCompanyRoutes(app, c.CompanyCtrl)
 	routes.RegisterPortfolioRoutes(app, c.PortfolioCtrl)
-	routes.RegisterFeedRoutes(app, c.FeedCtrl, c.AnalyticsRepo)
-	routes.RegisterGroupRoutes(app, c.GroupCtrl, c.AnalyticsRepo)
-	routes.RegisterEventRoutes(app, c.EventCtrl, c.AnalyticsRepo)
-	routes.RegisterJobRoutes(app, c.JobCtrl, c.AnalyticsRepo)
+	routes.RegisterFeedRoutes(app, c.FeedCtrl, c.PageViewBatcher)
+	routes.RegisterGroupRoutes(app, c.GroupCtrl, c.PageViewBatcher)
+	routes.RegisterEventRoutes(app, c.EventCtrl, c.PageViewBatcher)
+	routes.RegisterJobRoutes(app, c.JobCtrl, c.PageViewBatcher)
 	routes.RegisterReportRoutes(app, c.ReportCtrl)
 	routes.RegisterAdminRoutes(app, c.AdminCtrl, c.AuthCtrl, c.EvalCtrl)
 	routes.RegisterMentorRoutes(app, c.MentorCtrl)
@@ -234,10 +234,12 @@ func main() {
 		// 2. Cancel context → stops schedulers
 		cancelSchedulers()
 
-		// 3. Drain bounded notification delivery worker pool before closing WS hub
-		notifDrainCtx, notifDrainCancel := context.WithTimeout(context.Background(), 5*time.Second)
-		_ = c.NotifSvc.Shutdown(notifDrainCtx)
-		notifDrainCancel()
+		// 3. Flush buffered PageViews, drain bounded notification pool, and stop cache invalidation listener
+		drainCtx, drainCancel := context.WithTimeout(context.Background(), 5*time.Second)
+		_ = c.PageViewBatcher.Shutdown(drainCtx)
+		_ = c.NotifSvc.Shutdown(drainCtx)
+		drainCancel()
+		c.RecommendSvc.Close()
 
 		// 4. Close WebSocket hub (signals all clients to disconnect)
 		hub.Close()

@@ -37,8 +37,9 @@ type AnalyticsRepository interface {
 	ComputeSnapshotForDate(date time.Time) (*models.DailyAnalyticsSnapshot, error)
 	UpsertSnapshot(snap *models.DailyAnalyticsSnapshot) error
 
-	// PageView tracking (M-1)
+	// PageView tracking (M-1 / M-4)
 	RecordPageView(targetType string, targetID uint, userID *uint, cooldown time.Duration) error
+	CreatePageViewsBatch(views []models.PageView) error
 }
 
 // ─── Implementation ───────────────────────────────────────────────────────────
@@ -198,4 +199,12 @@ func (r *analyticsRepository) RecordPageView(targetType string, targetID uint, u
 		TargetType: targetType,
 		TargetID:   targetID,
 	}).Error
+}
+
+// CreatePageViewsBatch inserts a batch of PageView rows in a single bulk write (M-4).
+func (r *analyticsRepository) CreatePageViewsBatch(views []models.PageView) error {
+	if r.db == nil || len(views) == 0 {
+		return nil
+	}
+	return r.db.CreateInBatches(&views, 100).Error
 }

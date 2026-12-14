@@ -26,33 +26,11 @@ func (ctrl *EvaluationController) EvaluateCBF(c *fiber.Ctx) error {
 	return utils.SuccessResponse(c, fiber.StatusOK, result)
 }
 
-// EvaluateCBFWithoutLemmatizer mengevaluasi sistem rekomendasi CBF tanpa menggunakan Bilingual Lemmatizer.
-func (ctrl *EvaluationController) EvaluateCBFWithoutLemmatizer(c *fiber.Ctx) error {
-	topN, studentIDs := utils.ParseEvaluationParams(c, 50)
-
-	result, err := ctrl.svc.EvaluateCBFWithoutLemmatizer(topN, studentIDs)
-	if err != nil {
-		return utils.ErrorResponse(c, fiber.StatusInternalServerError, err.Error())
-	}
-	return utils.SuccessResponse(c, fiber.StatusOK, result)
-}
-
 // EvaluateCBFMRR mengevaluasi sistem rekomendasi CBF menggunakan metrik MRR.
 func (ctrl *EvaluationController) EvaluateCBFMRR(c *fiber.Ctx) error {
 	topN, studentIDs := utils.ParseEvaluationParams(c, 50)
 
 	result, err := ctrl.svc.EvaluateCBFMRR(topN, studentIDs)
-	if err != nil {
-		return utils.ErrorResponse(c, fiber.StatusInternalServerError, err.Error())
-	}
-	return utils.SuccessResponse(c, fiber.StatusOK, result)
-}
-
-// EvaluateCBFMRRWithoutLemmatizer mengevaluasi sistem rekomendasi CBF menggunakan metrik MRR tanpa Bilingual Lemmatizer.
-func (ctrl *EvaluationController) EvaluateCBFMRRWithoutLemmatizer(c *fiber.Ctx) error {
-	topN, studentIDs := utils.ParseEvaluationParams(c, 50)
-
-	result, err := ctrl.svc.EvaluateCBFMRRWithoutLemmatizer(topN, studentIDs)
 	if err != nil {
 		return utils.ErrorResponse(c, fiber.StatusInternalServerError, err.Error())
 	}

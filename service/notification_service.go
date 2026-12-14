@@ -3,11 +3,13 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"log"
 	"sync"
 	"sync/atomic"
 	"time"
 
+	"github.com/redis/go-redis/v9"
 	"github.com/reganputra/skripsi-backend/constant"
 	"github.com/reganputra/skripsi-backend/metrics"
 	"github.com/reganputra/skripsi-backend/models"
@@ -28,9 +30,66 @@ type Deliverer interface {
 	SendToUser(userID uint, payload []byte) bool
 }
 
+// NotificationThrottler provides atomic check-and-set deduplication for
+// NotifyThrottled so concurrent calls within the throttle window insert once (M-4).
+type NotificationThrottler interface {
+	Allow(ctx context.Context, key string, ttl time.Duration) (bool, error)
+}
+
+type redisNotificationThrottler struct {
+	client *redis.Client
+}
+
+// NewRedisNotificationThrottler enforces atomic cross-replica throttling via Redis SETNX + TTL.
+func NewRedisNotificationThrottler(client *redis.Client) NotificationThrottler {
+	if client == nil {
+		return NewInMemoryNotificationThrottler()
+	}
+	return &redisNotificationThrottler{client: client}
+}
+
+func (t *redisNotificationThrottler) Allow(ctx context.Context, key string, ttl time.Duration) (bool, error) {
+	if ttl <= 0 {
+		return true, nil
+	}
+	return t.client.SetNX(ctx, "uconnect:notif:throttle:"+key, "1", ttl).Result()
+}
+
+type inMemoryNotificationThrottler struct {
+	mu      sync.Mutex
+	entries map[string]time.Time
+}
+
+// NewInMemoryNotificationThrottler provides atomic in-process throttling (used when Redis is nil/in unit tests).
+func NewInMemoryNotificationThrottler() NotificationThrottler {
+	return &inMemoryNotificationThrottler{entries: make(map[string]time.Time)}
+}
+
+func (t *inMemoryNotificationThrottler) Allow(_ context.Context, key string, ttl time.Duration) (bool, error) {
+	if ttl <= 0 {
+		return true, nil
+	}
+	now := time.Now()
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if exp, ok := t.entries[key]; ok && now.Before(exp) {
+		return false, nil
+	}
+	if len(t.entries) > 10000 {
+		for k, exp := range t.entries {
+			if !now.Before(exp) {
+				delete(t.entries, k)
+			}
+		}
+	}
+	t.entries[key] = now.Add(ttl)
+	return true, nil
+}
+
 type NotificationService interface {
 	Notify(userID uint, notifType, title, body, refType string, refID uint) error
 	NotifyThrottled(userID uint, notifType, title, body, refType string, refID uint, throttle time.Duration) error
+	SetThrottler(throttler NotificationThrottler)
 	PublishPersisted(n *models.Notification)
 	GetMyNotifications(userID uint, page, limit int) ([]models.Notification, int64, error)
 	MarkAsRead(notificationID, userID uint) error
@@ -48,13 +107,15 @@ type notificationJob struct {
 }
 
 type notificationService struct {
-	repo      repository.NotificationRepository
-	deliverer Deliverer
-	jobs      chan notificationJob
-	quit      chan struct{}
-	closed    atomic.Bool
-	closeOnce sync.Once
-	wg        sync.WaitGroup
+	repo        repository.NotificationRepository
+	deliverer   Deliverer
+	throttlerMu sync.RWMutex
+	throttler   NotificationThrottler
+	jobs        chan notificationJob
+	quit        chan struct{}
+	closed      atomic.Bool
+	closeOnce   sync.Once
+	wg          sync.WaitGroup
 }
 
 func NewNotificationService(repo repository.NotificationRepository, deliverer Deliverer) NotificationService {
@@ -73,6 +134,7 @@ func NewNotificationServiceWithBounds(repo repository.NotificationRepository, de
 	s := &notificationService{
 		repo:      repo,
 		deliverer: deliverer,
+		throttler: NewInMemoryNotificationThrottler(),
 		jobs:      make(chan notificationJob, queueSize),
 		quit:      make(chan struct{}),
 	}
@@ -181,7 +243,34 @@ func (s *notificationService) Notify(userID uint, notifType, title, body, refTyp
 	return nil
 }
 
+func (s *notificationService) SetThrottler(throttler NotificationThrottler) {
+	if throttler == nil {
+		return
+	}
+	s.throttlerMu.Lock()
+	s.throttler = throttler
+	s.throttlerMu.Unlock()
+}
+
 func (s *notificationService) NotifyThrottled(userID uint, notifType, title, body, refType string, refID uint, throttle time.Duration) error {
+	s.throttlerMu.RLock()
+	throttler := s.throttler
+	s.throttlerMu.RUnlock()
+
+	if throttler != nil && throttle > 0 {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		key := fmt.Sprintf("%d:%s:%s:%d", userID, notifType, refType, refID)
+		allowed, err := throttler.Allow(ctx, key, throttle)
+		cancel()
+		if err == nil {
+			if !allowed {
+				return nil
+			}
+			return s.Notify(userID, notifType, title, body, refType, refID)
+		}
+		log.Printf("[NOTIF] throttle check failed (falling back to DB): %v", err)
+	}
+
 	exists, err := s.repo.ExistsRecent(userID, notifType, refType, refID, throttle)
 	if err != nil {
 		return err

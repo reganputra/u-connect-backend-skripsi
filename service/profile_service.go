@@ -78,6 +78,8 @@ type ProfileService interface {
 	GetProfilesByRole(role string, page, limit int) ([]DirectorySummary, int64, error)
 	// Admin: partial profile update for any user
 	AdminPatchProfile(targetUserID uint, req AdminProfilePatchRequest) error
+	// SetCorpusInvalidator registers a callback invoked after profile/experience writes (M-2).
+	SetCorpusInvalidator(fn func())
 }
 
 // AdminProfilePatchRequest contains only the fields an admin is allowed to patch.
@@ -97,12 +99,23 @@ type AdminProfilePatchRequest struct {
 // ─── Implementation ───────────────────────────────────────────────────────────
 
 type profileService struct {
-	profileRepo repository.ProfileRepository
-	userRepo    repository.UserRepository
+	profileRepo      repository.ProfileRepository
+	userRepo         repository.UserRepository
+	invalidateCorpus func()
 }
 
 func NewProfileService(profileRepo repository.ProfileRepository, userRepo repository.UserRepository) ProfileService {
 	return &profileService{profileRepo: profileRepo, userRepo: userRepo}
+}
+
+func (s *profileService) SetCorpusInvalidator(fn func()) {
+	s.invalidateCorpus = fn
+}
+
+func (s *profileService) notifyCorpusChanged() {
+	if s.invalidateCorpus != nil {
+		s.invalidateCorpus()
+	}
 }
 
 // ─── Validation helpers ───────────────────────────────────────────────────────
@@ -222,6 +235,7 @@ func (s *profileService) CreateProfile(userID uint, req ProfileRequest) (*models
 	if err := s.profileRepo.CreateProfile(profile); err != nil {
 		return nil, errors.New("gagal membuat profil")
 	}
+	s.notifyCorpusChanged()
 	return profile, nil
 }
 
@@ -330,6 +344,7 @@ func (s *profileService) UpdateProfile(userID uint, req ProfileRequest) (*models
 	if err := s.profileRepo.UpdateProfileWithUserName(profile, req.Name); err != nil {
 		return nil, errors.New("gagal memperbarui profil")
 	}
+	s.notifyCorpusChanged()
 	return profile, nil
 }
 
@@ -338,7 +353,11 @@ func (s *profileService) DeleteProfile(userID uint) error {
 	if err != nil {
 		return NotFoundError("profil tidak ditemukan")
 	}
-	return s.profileRepo.DeleteProfileByUserID(userID)
+	if err := s.profileRepo.DeleteProfileByUserID(userID); err != nil {
+		return err
+	}
+	s.notifyCorpusChanged()
+	return nil
 }
 
 func (s *profileService) AddExperience(userID uint, req ExperienceRequest) (*models.UserExperience, error) {
@@ -363,6 +382,7 @@ func (s *profileService) AddExperience(userID uint, req ExperienceRequest) (*mod
 	if err := s.profileRepo.AddExperience(exp); err != nil {
 		return nil, errors.New("gagal menambahkan pengalaman")
 	}
+	s.notifyCorpusChanged()
 	return exp, nil
 }
 
@@ -396,6 +416,7 @@ func (s *profileService) UpdateExperience(userID uint, expID uint, req Experienc
 	if err := s.profileRepo.UpdateExperience(exp); err != nil {
 		return nil, errors.New("gagal memperbarui pengalaman")
 	}
+	s.notifyCorpusChanged()
 	return exp, nil
 }
 
@@ -414,7 +435,11 @@ func (s *profileService) DeleteExperience(userID uint, expID uint) error {
 		return ErrForbidden
 	}
 
-	return s.profileRepo.DeleteExperience(expID)
+	if err := s.profileRepo.DeleteExperience(expID); err != nil {
+		return err
+	}
+	s.notifyCorpusChanged()
+	return nil
 }
 
 func (s *profileService) UpdateProfilePicture(userID uint, pictureURL string) error {
@@ -481,5 +506,9 @@ func (s *profileService) AdminPatchProfile(targetUserID uint, req AdminProfilePa
 	if len(updates) == 0 {
 		return ErrNoFieldsToUpdate
 	}
-	return s.profileRepo.PatchProfileByUserID(targetUserID, updates)
+	if err := s.profileRepo.PatchProfileByUserID(targetUserID, updates); err != nil {
+		return err
+	}
+	s.notifyCorpusChanged()
+	return nil
 }
