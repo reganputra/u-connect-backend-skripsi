@@ -27,6 +27,7 @@ Request body must include `Content-Type: application/json` for JSON endpoints or
 - [Follow Module](#follow-module)
 - [Engagement Analytics (Admin)](#engagement-analytics-admin)
 - [Cloudinary Upload Reference](#cloudinary-upload-reference)
+- [Health, Readiness & Metrics](#health-readiness--metrics)
 
 ---
 
@@ -48,11 +49,12 @@ Every response wraps data in a consistent envelope.
 ```json
 {
   "success": false,
+  "code": "BAD_REQUEST",
   "error": "error description"
 }
 ```
 
-> ⚠️ Error messages are currently in **Bahasa Indonesia**.
+> ⚠️ Error messages are currently in **Bahasa Indonesia**. Use the machine-readable `code` field (`BAD_REQUEST`, `UNAUTHORIZED`, `FORBIDDEN`, `NOT_FOUND`, `CONFLICT`, `PAYLOAD_TOO_LARGE`, `TOO_MANY_REQUESTS`, `SERVICE_UNAVAILABLE`, `INTERNAL_ERROR`) and HTTP status code for client branching.
 
 **Paginated responses** include:
 
@@ -62,8 +64,8 @@ Every response wraps data in a consistent envelope.
   "data": {
     "total": 42,
     "page": 1,
-    "limit": 10,
-    "data": [ ... ]   // or "posts", "events", "jobs" depending on module
+    "limit": 20,
+    "data": [ ... ]   // legacy module aliases ("notifications", "reports", "messages") may also appear alongside "data"
   }
 }
 ```
@@ -79,7 +81,8 @@ This section defines the practical integration contract for frontend clients.
 - Success responses always use:
   - `{"success": true, "data": ...}`
 - Error responses always use:
-  - `{"success": false, "error": "..."}`
+  - `{"success": false, "code": "...", "error": "..."}`
+- Every HTTP response includes an `X-Request-ID` header and standard security headers (`X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`, plus `Strict-Transport-Security` in production).
 
 ### 2) Field Naming and Serialization
 
@@ -98,30 +101,35 @@ This section defines the practical integration contract for frontend clients.
 ### 4) Pagination and Sorting Defaults
 
 - Most paginated endpoints use `page` + `limit` query params.
-- If not provided, backend applies per-endpoint defaults (commonly `page=1`).
-- Notification list hard limits: `limit <= 100`, invalid/empty values are normalized server-side.
+- Canonical defaults: `page=1`, `limit=20`, hard cap `limit <= 100` (invalid/empty values are normalized server-side).
+- Feed detail (`GET /api/feed/:id`) paginates top-level comments via `?comment_page=1&comment_limit=20` (hard cap `50`).
 - Sort order is endpoint-specific. When building UI lists, rely on returned order from server.
 
 ### 5) Error Handling Contract
 
-- Use HTTP status as primary error classifier:
-  - `400`: validation/business rule
-  - `401`: auth missing/invalid/expired
-  - `403`: role/ownership forbidden
-  - `404`: resource not found
-  - `409`: conflict (for example duplicate follow)
+- Use HTTP status and `code` as primary error classifiers:
+  - `400` (`BAD_REQUEST`): validation/business rule or invalid upload MIME/size
+  - `401` (`UNAUTHORIZED`): auth missing/invalid/expired or revoked session
+  - `403` (`FORBIDDEN`): role/ownership forbidden
+  - `404` (`NOT_FOUND`): resource not found
+  - `409` (`CONFLICT`): conflict (for example duplicate follow or email)
+  - `413` (`PAYLOAD_TOO_LARGE`): request body exceeds 10 MB global limit
+  - `429` (`TOO_MANY_REQUESTS`): rate limit exceeded (`/api/auth/*` 60 req/min per IP) or forgot-password lockout (includes `Retry-After` header)
+  - `503` (`SERVICE_UNAVAILABLE`): readiness check failed (DB/Redis/schema unavailable)
 - Error message text is human-readable and currently in Bahasa Indonesia.
 - Frontend should not hardcode business logic using exact message text unless unavoidable.
 
 ### 6) Auth Lifecycle Contract
 
-- Auth uses Bearer JWT in `Authorization` header for HTTP endpoints.
-- No refresh-token endpoint is documented; frontend should handle `401` by redirecting to login or forcing re-auth.
-- WebSocket auth uses query token: `ws://localhost:8080/api/ws?token=<jwt>`.
+- **Access token (15 min):** Returned as `token` from `POST /api/auth/login` and `POST /api/auth/refresh`. Send as `Authorization: Bearer <token>` on protected HTTP requests.
+- **Refresh token (7 days):** Issued automatically as an `HttpOnly`, `SameSite=Strict`, `Path=/api/auth` cookie (`refresh_token`, `Secure` outside development). Frontend must send `credentials: "include"` on `/api/auth/login`, `/api/auth/refresh`, `/api/auth/logout`, and `/api/auth/change-password`.
+- **Token rotation & revocation:** `POST /api/auth/refresh` atomically rotates `token_version` (single-use refresh token). `POST /api/auth/logout`, `POST /api/auth/change-password`, and `POST /api/auth/forgot-password` bump `token_version`, immediately invalidating existing access/refresh tokens.
+- **Rate limiting:** All `/api/auth/*` routes are rate-limited to **60 requests / minute per IP** (`429 Too Many Requests`).
+- **WebSocket auth:** Browser clients must first call `POST /api/ws/ticket` (with Bearer access token) to obtain a single-use 30-second opaque ticket, then connect to `ws://localhost:8080/api/ws?ticket=<opaque>`. Query `?token=<jwt>` is **rejected with `401`**. After a token refresh (which bumps `token_version`), reconnect the WebSocket using a fresh ticket.
 
 ### 7) WebSocket Event Contract
 
-- WebSocket URL: `/api/ws?token=<jwt>`.
+- WebSocket URL: `/api/ws?ticket=<opaque>` (obtained from `POST /api/ws/ticket`).
 - Outgoing event envelope from server includes `type` and optional `data`/`message`.
 
 Server event types:
@@ -136,20 +144,23 @@ Server event types:
 Notes:
 
 - Sender receives a message echo confirmation after successful send.
-- Notifications are persisted first, then best-effort pushed over WebSocket.
-- If user is offline, frontend can fetch missed notifications/messages via REST.
+- Notifications are persisted first, then pushed over WebSocket via a bounded worker pool (marking `DeliveredAt` on live delivery).
+- If user is offline or WebSocket is disconnected, frontend can poll `GET /api/notifications/unread-count` and fetch missed notifications/messages via REST.
 
 ### 8) File Upload Constraints
 
-- Image uploads use Cloudinary with allowed formats:
-  - `jpg`, `jpeg`, `png`, `webp`
-- Resume/raw file upload uses Cloudinary raw upload with no app-level extension whitelist.
-- This backend does not define an explicit app-level max file size in docs; effective limits may come from Fiber, reverse proxy, or Cloudinary account policy.
+- **Global HTTP body limit:** `10 MB` (`413 Payload Too Large` if exceeded).
+- **Image uploads** (validated pre-upload via magic-byte MIME sniffing):
+  - Allowed MIME types: `image/jpeg`, `image/png`, `image/webp`
+  - Max size: `5 MB` per file (returns `400 Bad Request` on invalid MIME or oversized file)
+- **Resume / raw file uploads** (validated pre-upload):
+  - Allowed types: `application/pdf`, images (`jpeg`, `png`, `webp`), `doc`, `docx`, `zip`
+  - Max size: `10 MB` per file (returns `400 Bad Request` on invalid type or oversized file)
 
 ### 9) Event Reminder Preconditions
 
 - Event reminder notifications depend on event `start_time`.
-- To receive reminder notifications, frontend should provide `start_time` when creating/updating events.
+- To receive reminder notifications, frontend should provide `start_time` when creating/updating events. Cancelled and completed events are excluded from reminders.
 
 ---
 
@@ -240,7 +251,7 @@ Notes:
 }
 ```
 
-> `token` is returned on login only.
+> `token` is a short-lived **15-minute** access JWT. The response also sets a **7-day** `refresh_token` cookie (`HttpOnly; SameSite=Strict; Path=/api/auth`, with `Secure` enabled outside `APP_ENV=development` or over HTTPS) and returns `Cache-Control: no-store`.
 
 **JWT Payload (decoded):**
 
@@ -249,7 +260,59 @@ Notes:
   "user_id": 1,
   "email": "regan@test.com",
   "role": "alumni",
+  "token_type": "access",
+  "token_version": 1,
+  "jti": "9f3c...",
+  "iat": 1712344778,
   "exp": 1712345678
+}
+```
+
+---
+
+### POST `/api/auth/refresh` — Refresh Access Token
+
+**Cookie required (`refresh_token`, sent automatically with `credentials: "include"`).**
+
+Exchanges the `HttpOnly` `refresh_token` cookie for a new 15-minute access token and atomically rotates the refresh cookie (single-use via `token_version` compare-and-swap). Returns `Cache-Control: no-store`.
+
+**Response `200`:**
+
+```json
+{
+  "success": true,
+  "data": {
+    "token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9..."
+  }
+}
+```
+
+> **Note:** Refreshing rotates `token_version`, which invalidates previously issued access tokens and requires reconnecting any active WebSocket with a fresh `/api/ws/ticket`.
+
+**Error cases:**
+
+| Status | Reason                                                           |
+| ------ | ---------------------------------------------------------------- |
+| `401`  | Missing, expired, invalid, or already-used `refresh_token` cookie |
+| `403`  | Account is deactivated                                           |
+| `429`  | Auth rate limit exceeded (60 req/min per IP)                     |
+
+---
+
+### POST `/api/auth/logout` — Logout
+
+**Auth required.**
+
+Increments the user's `token_version` (immediately revoking all active access and refresh tokens) and clears the `refresh_token` cookie (`Path=/api/auth`).
+
+**Response `200`:**
+
+```json
+{
+  "success": true,
+  "data": {
+    "message": "logout berhasil"
+  }
 }
 ```
 
@@ -293,7 +356,7 @@ Notes:
 
 **Auth required.**
 
-Allows a logged-in user to change their account password. Requires the current (old) password for verification before setting a new one.
+Allows a logged-in user to change their account password. Requires the current (old) password for verification before setting a new one. On success, increments `token_version` (revoking all existing sessions) and clears the `refresh_token` cookie (`Path=/api/auth`), requiring the user to log in again.
 
 **Body (JSON):**
 
@@ -337,7 +400,7 @@ Allows a logged-in user to change their account password. Requires the current (
 **No auth required.**
 
 Allows a user to reset their password without knowing the old password, verified using their registration data (`faculty`, `major`, `year_enroll`).
-If the data does not match, it counts as a failed attempt. The account is locked after 3 failed attempts, requiring an admin to unlock it.
+If the data does not match, it counts as a failed attempt. After 3 failed attempts, the account is locked for **30 minutes** (auto-expires, or an admin can unlock it earlier via `POST /api/admin/users/:id/unlock-reset`). On successful reset, `token_version` is incremented to revoke existing sessions.
 
 **Body (JSON):**
 
@@ -380,7 +443,7 @@ If the data does not match, it counts as a failed attempt. The account is locked
 | `400`  | `new_password` is less than 8 characters                                                                            |
 | `400`  | `new_password` and `confirm_password` do not match                                                                  |
 | `400`  | Registration data does not match (returns generic error message to prevent enumeration, increments attempt counter) |
-| `403`  | Account is locked due to too many failed reset attempts                                                             |
+| `429`  | Account is locked due to too many failed reset attempts (includes `Retry-After` and `X-Retry-After` in seconds) or auth IP rate limit exceeded |
 
 ### GET `/api/me/activity/summary` — My Activity Summary
 
@@ -944,6 +1007,13 @@ Behavior:
 
 ### GET `/api/feed/:id` — Post Detail
 
+**Query params (optional):**
+
+- `comment_page` (default `1`) — page of top-level comments
+- `comment_limit` (default `20`, max `50`) — top-level comments per page
+
+> **Bounded preloads:** Post-level `reactions` and `votes` are capped at 100 rows each (50 per comment). Use `reaction_count`, `vote_score`, and `comment_count` for accurate totals.
+
 **Response `200`:**
 
 ```json
@@ -966,6 +1036,9 @@ Behavior:
       "Role": "alumni",
       "picture_url": "https://res.cloudinary.com/.../profiles/regan.jpg"
     },
+    "reaction_count": 12,
+    "vote_score": 5,
+    "comment_count": 24,
     "reactions": [{ "ID": 1, "UserID": 2, "Type": "like" }],
     "votes": [{ "ID": 1, "UserID": 3, "Value": 1 }],
     "comments": [
@@ -989,6 +1062,14 @@ Behavior:
         ]
       }
     ],
+    "comment_pagination": {
+      "total": 24,
+      "page": 1,
+      "limit": 20,
+      "total_pages": 2,
+      "has_next": true,
+      "has_prev": false
+    },
     "created_at": "2026-03-04T19:25:24+07:00"
   }
 }
@@ -1448,12 +1529,13 @@ Returns paginated events where the authenticated user has an active registration
 
 ### Endpoints
 
-| Method | Endpoint                      | Auth | Description                    |
-| ------ | ----------------------------- | ---- | ------------------------------ |
-| GET    | `/api/notifications`          | ✅   | List my notifications          |
-| GET    | `/api/notifications/unread`   | ✅   | Count unread notifications     |
-| PATCH  | `/api/notifications/:id/read` | ✅   | Mark one notification as read  |
-| PATCH  | `/api/notifications/read-all` | ✅   | Mark all notifications as read |
+| Method | Endpoint                           | Auth | Description                                       |
+| ------ | ---------------------------------- | ---- | ------------------------------------------------- |
+| GET    | `/api/notifications`               | ✅   | List my notifications                             |
+| GET    | `/api/notifications/unread`        | ✅   | Count unread notifications                        |
+| GET    | `/api/notifications/unread-count`  | ✅   | Count unread notifications (polling fallback alias) |
+| PATCH  | `/api/notifications/:id/read`      | ✅   | Mark one notification as read                     |
+| PATCH  | `/api/notifications/read-all`      | ✅   | Mark all notifications as read                    |
 
 ### GET `/api/notifications` — List My Notifications
 
@@ -1473,7 +1555,7 @@ Returned notifications are sorted by newest first.
     "total": 12,
     "page": 1,
     "limit": 20,
-    "notifications": [
+    "data": [
       {
         "ID": 1,
         "UserID": 8,
@@ -1484,12 +1566,16 @@ Returned notifications are sorted by newest first.
         "ReferenceID": 5,
         "RedirectURL": "/directory/5",
         "IsRead": false,
+        "DeliveredAt": "2026-04-04T10:30:01Z",
         "CreatedAt": "2026-04-04T10:30:00Z"
       }
-    ]
+    ],
+    "notifications": [ ... ]
   }
 }
 ```
+
+> **Note:** Both `data` (canonical paginated key) and `notifications` (legacy alias) are returned with the same array.
 
 **Notification fields:**
 
@@ -1502,9 +1588,10 @@ Returned notifications are sorted by newest first.
 - `ReferenceID`: related resource ID
 - `RedirectURL`: frontend route hint generated by backend for click navigation
 - `IsRead`: read state scoped to the authenticated user
+- `DeliveredAt`: nullable timestamp set when pushed live over WebSocket
 - `CreatedAt`: creation timestamp
 
-### GET `/api/notifications/unread` — Count Unread
+### GET `/api/notifications/unread` (and `/api/notifications/unread-count`) — Count Unread
 
 **Response `200`:**
 
@@ -1546,7 +1633,7 @@ Returned notifications are sorted by newest first.
 
 ### Real-Time Delivery
 
-Connected clients receive notification events through the WebSocket channel at `/api/ws?token=<jwt>`.
+Connected clients receive notification events through the WebSocket channel at `/api/ws?ticket=<opaque>` (obtain a single-use 30-second ticket from `POST /api/ws/ticket`). If a client is disconnected, poll `GET /api/notifications/unread-count` and fetch missed notifications from `GET /api/notifications`.
 
 Server envelope:
 
@@ -3130,22 +3217,46 @@ Marks all messages **from `:userID` to the caller** as read.
 
 ### WebSocket — Real-time Messaging
 
+#### `POST /api/ws/ticket` — Issue Single-Use WebSocket Ticket
+
+**Auth required** (`student`, `alumni`, or `admin`).
+
+Issues a short-lived (**30-second**), single-use opaque ticket stored in Redis (or in-memory fallback) so browser clients never place JWTs in WebSocket query strings. Returns `Cache-Control: no-store`.
+
+**Response `200`:**
+
+```json
+{
+  "success": true,
+  "data": {
+    "ticket": "e4a9f1c2...",
+    "ttl": 30
+  }
+}
+```
+
 #### `GET /api/ws` — Connect
 
-> Auth via query param (not header) because WebSocket upgrade is a GET request and browsers cannot set custom headers for it.
+> **Supported auth methods (before upgrade):**
+> 1. **Recommended for browsers:** `?ticket=<opaque>` from `POST /api/ws/ticket` (single-use, 30s TTL)
+> 2. **Non-browser clients:** `Authorization: Bearer <access_jwt>` header
+> 3. **Subprotocol fallback:** `Sec-WebSocket-Protocol: Bearer, <access_jwt>` (server echoes `Sec-WebSocket-Protocol: Bearer`)
+>
+> Passing `?token=<jwt>` in the query string is **explicitly rejected with `401 Unauthorized`** so JWTs are never leaked in server/proxy logs.
 
 ```
-ws://localhost:8080/api/ws?token=<jwt>
+ws://localhost:8080/api/ws?ticket=<opaque>
 ```
 
 **Connection flow:**
 
-1. Server validates JWT from `?token=` **before** the HTTP → WebSocket upgrade
-   - Missing or invalid token → `401 Unauthorized` HTTP response _(upgrade never attempted)_
-   - Role not `student` or `alumni` → `403 Forbidden` HTTP response _(upgrade never attempted)_
+1. Server validates the ticket (or Bearer JWT) **before** the HTTP → WebSocket upgrade
+   - Missing, invalid, expired, or reused ticket / `?token=` query param → `401 Unauthorized` HTTP response _(upgrade never attempted)_
+   - Role not `student`, `alumni`, or `admin` → `403 Forbidden` HTTP response _(upgrade never attempted)_
+   - Inactive user or mismatched `token_version` / `role` → `401 Unauthorized`
 2. Server upgrades the connection (`101 Switching Protocols`)
-3. Registers client in the Hub (one connection per user; existing connection is replaced)
-4. Keepalive starts: server sends a **Ping** frame every **30 s**; client must reply with a **Pong** within **60 s** or the connection is closed
+3. Registers client in the Hub (distributed across replicas via Redis Pub/Sub when `REDIS_URL` is configured; one active connection per user per replica)
+4. Keepalive starts: server sends a **Ping** frame every **30 s** (rechecking `IsActive`, `TokenVersion`, and `Role` on every ping and incoming message); client must reply with a **Pong** within **60 s** or the connection is closed
 5. Starts write pump (Hub → client) and read pump (client → Hub → DB → recipient)
 
 #### Client → Server (send message)
@@ -3191,9 +3302,9 @@ ws://localhost:8080/api/ws?token=<jwt>
 
 | Cause                              | How it surfaces                                                                                         |
 | ---------------------------------- | ------------------------------------------------------------------------------------------------------- |
-| Missing token                      | `401 Unauthorized` HTTP response — before upgrade                                                       |
-| Invalid or expired token           | `401 Unauthorized` HTTP response — before upgrade                                                       |
-| Role not `student` or `alumni`     | `403 Forbidden` HTTP response — before upgrade                                                          |
+| Missing/expired/reused ticket or `?token=` | `401 Unauthorized` HTTP response — before upgrade                                               |
+| Invalid, expired, or revoked token | `401 Unauthorized` HTTP response — before upgrade                                                       |
+| Role not `student`, `alumni`, or `admin` | `403 Forbidden` HTTP response — before upgrade                                                    |
 | Not following recipient            | `{"type":"error","message":"anda harus mengikuti pengguna ini sebelum mengirim pesan"}` WebSocket frame |
 | Missing `receiver_id` or `content` | `{"type":"error","message":"receiver_id dan content wajib diisi"}` WebSocket frame                      |
 | Invalid JSON payload               | `{"type":"error","message":"format pesan tidak valid"}` WebSocket frame                                 |
@@ -3215,10 +3326,11 @@ ws://localhost:8080/api/ws?token=<jwt>
 // lib/chatSocket.js
 //
 // Wraps the native WebSocket API with:
-//   • JWT auth via ?token= query param (no custom headers needed)
+//   • Single-use opaque ticket auth via POST /api/ws/ticket -> ?ticket=
 //   • JSON message framing matching the server envelope
 //   • Automatic reconnect with exponential back-off (up to MAX_RETRIES)
 
+const API_BASE_URL = import.meta.env.VITE_API_URL ?? "http://localhost:8080";
 const WS_BASE_URL = import.meta.env.VITE_WS_URL ?? "ws://localhost:8080";
 
 const MAX_RETRIES = 5;
@@ -3247,13 +3359,22 @@ export class ChatSocket {
 
   // ── Public API ────────────────────────────────────────────────────────────
 
-  connect() {
+  async connect() {
     if (this.#ws?.readyState === WebSocket.OPEN) return;
 
     this.#intentionallyClosed = false;
     this.#notify("connecting");
 
-    const url = `${WS_BASE_URL}/api/ws?token=${encodeURIComponent(this.#token)}`;
+    const res = await fetch(`${API_BASE_URL}/api/ws/ticket`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${this.#token}` },
+    });
+    if (!res.ok) {
+      this.#notify("error");
+      return;
+    }
+    const { data } = await res.json();
+    const url = `${WS_BASE_URL}/api/ws?ticket=${encodeURIComponent(data.ticket)}`;
     this.#ws = new WebSocket(url);
 
     this.#ws.onopen = () => {
@@ -3857,12 +3978,16 @@ Returns the most-viewed content items within a time window, ranked by view count
 
 ## Cloudinary Upload Reference
 
-Every file field is **optional** — omit to skip upload. Accepted formats: `jpg` · `jpeg` · `png` · `webp`
+Every file field is **optional** — omit to skip upload. Files are validated pre-upload via magic-byte MIME sniffing:
+
+- **Images:** `image/jpeg`, `image/png`, `image/webp` — max **5 MB** (`400 Bad Request` on invalid MIME/size)
+- **Raw / Resume:** `application/pdf`, images, `doc`, `docx`, `zip` — max **10 MB** (`400 Bad Request` on invalid MIME/size)
+- **Global HTTP body limit:** **10 MB** (`413 Payload Too Large`)
 
 | Module           | Form field                           | Cloudinary folder                 | Endpoint                            |
 | ---------------- | ------------------------------------ | --------------------------------- | ----------------------------------- |
 | Profile picture  | `picture`                            | `alumni-platform/profiles`        | POST/PUT `/api/profile`             |
-| Feed post image  | `image`                              | `alumni-platform/feed`            | POST/PUT `/api/feed`                |
+| Feed post image  | `images` (array) or `image` (single) | `alumni-platform/feed`            | POST/PUT `/api/feed`                |
 | Group banner     | `banner`                             | `alumni-platform/groups/banners`  | POST/PUT `/api/groups`              |
 | Group article    | `medias` (array) or `media` (single) | `alumni-platform/groups/articles` | POST/PUT `/api/groups/articles/:id` |
 | Portfolio item   | `media`                              | `alumni-platform/portfolio`       | POST/PUT `/api/portfolio`           |
@@ -3874,29 +3999,45 @@ Every file field is **optional** — omit to skip upload. Accepted formats: `jpg
 
 ## HTTP Status Codes
 
-| Code | Meaning                                                         |
-| ---- | --------------------------------------------------------------- |
-| 200  | Success (read, update, delete)                                  |
-| 201  | Created (new resource created)                                  |
-| 400  | Bad request (validation failed, duplicate, business rule error) |
-| 401  | Unauthorized (missing or invalid token)                         |
-| 403  | Forbidden (authenticated but insufficient role/ownership)       |
-| 404  | Not found                                                       |
-| 500  | Internal server error                                           |
+| Code | Machine `code`        | Meaning                                                                  |
+| ---- | --------------------- | ------------------------------------------------------------------------ |
+| 200  | —                     | Success (read, update, delete)                                           |
+| 201  | —                     | Created (new resource created)                                           |
+| 400  | `BAD_REQUEST`         | Bad request (validation failed, business rule error, invalid file upload) |
+| 401  | `UNAUTHORIZED`        | Unauthorized (missing, invalid, expired, or revoked token/ticket)        |
+| 403  | `FORBIDDEN`           | Forbidden (authenticated but insufficient role/ownership)                |
+| 404  | `NOT_FOUND`           | Not found                                                                |
+| 409  | `CONFLICT`            | Conflict (duplicate email, follow, etc.)                                 |
+| 413  | `PAYLOAD_TOO_LARGE`   | Request body exceeds 10 MB limit                                         |
+| 429  | `TOO_MANY_REQUESTS`   | Rate limit exceeded (`/api/auth/*`) or forgot-password lockout           |
+| 500  | `INTERNAL_ERROR`      | Internal server error                                                    |
+| 503  | `SERVICE_UNAVAILABLE` | Service not ready (`/ready` check failed)                                |
 
 ---
 
-## CORS
+## CORS & Security Headers
 
-CORS is enabled globally. Configure allowed origins via `.env`:
+CORS is enabled globally with `AllowCredentials: true` so the `HttpOnly` `refresh_token` cookie works cross-origin. **Always set explicit origins** (do not use `*` when sending cookies):
 
 ```env
-# Development (allow all)
-CORS_ALLOWED_ORIGINS=*
+# Development
+CORS_ALLOWED_ORIGINS=http://localhost:5173
 
-# Production (restrict to your frontend domain)
+# Production (comma-separated frontend domains)
 CORS_ALLOWED_ORIGINS=https://yourapp.com,https://www.yourapp.com
 ```
 
 Allowed methods: `GET, POST, PUT, PATCH, DELETE, OPTIONS`  
-Allowed headers: `Origin, Content-Type, Accept, Authorization, Sec-WebSocket-Key, Sec-WebSocket-Version, Sec-WebSocket-Extensions, Connection, Upgrade`
+Allowed headers: `Origin, Content-Type, Accept, Authorization, Sec-WebSocket-Key, Sec-WebSocket-Version, Sec-WebSocket-Extensions, Sec-WebSocket-Protocol, Connection, Upgrade`
+
+All responses also include `X-Request-ID` and Helmet security headers (`X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy`, plus `Strict-Transport-Security` when `APP_ENV=production`).
+
+---
+
+## Health, Readiness & Metrics
+
+| Method | Endpoint   | Auth                                      | Description                                                                 |
+| ------ | ---------- | ----------------------------------------- | --------------------------------------------------------------------------- |
+| GET    | `/health`  | No                                        | Liveness probe — returns `200` with `{"status":"ok"}`                       |
+| GET    | `/ready`   | No                                        | Readiness probe — checks PostgreSQL, `schema_migrations` version, and Redis (`200` or `503`) |
+| GET    | `/metrics` | Optional `Authorization: Bearer <METRICS_TOKEN>` | Prometheus exposition format (HTTP latency, WS connections, notification worker queue, DB pool) |
