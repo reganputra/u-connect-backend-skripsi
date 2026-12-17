@@ -76,8 +76,8 @@ func (r *analyticsRepository) GetEnhancedStats() (*EnhancedStats, error) {
 	if err != nil {
 		return nil, err
 	}
-	now := time.Now().UTC()
-	s.NewUsersLast7d, err = count(&models.User{}, "created_at >= '"+now.AddDate(0, 0, -7).Format(time.RFC3339)+"'")
+	cutoff := time.Now().UTC().AddDate(0, 0, -7)
+	err = db.Model(&models.User{}).Where("created_at >= ?", cutoff).Count(&s.NewUsersLast7d).Error
 	if err != nil {
 		return nil, err
 	}

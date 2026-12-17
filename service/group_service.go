@@ -357,10 +357,9 @@ func (s *groupService) GetGroupByID(id uint, articlePage, articleLimit int) (*Gr
 		article := rawArticles[i]
 		ApplyUserPicture(&article.User)
 
-		// Fetch article images
-		images, _ := s.articleRepo.FindArticleImages(article.ID)
-		mediaURLs := make([]string, 0)
-		for _, img := range images {
+		// Use preloaded Medias from FindGroupArticlesPaginated (avoids N+1 per article).
+		mediaURLs := make([]string, 0, len(article.Medias))
+		for _, img := range article.Medias {
 			mediaURLs = append(mediaURLs, img.ImageURL)
 		}
 		if len(mediaURLs) == 0 && article.MediaURL != nil {
@@ -658,7 +657,7 @@ func (s *groupService) UpdateGroupArticle(userID uint, articleID uint, req Group
 		if err := s.articleRepo.UpdateArticleWithImages(article, req.MediaURLs); err != nil {
 			return nil, errors.New("gagal memperbarui media artikel")
 		}
-		utils.DeleteAssetsByURLs(config.Cloudinary, replacedAssetURLs(oldURLs, req.MediaURLs))
+		utils.DeleteAssetsByURLs(config.R2, replacedAssetURLs(oldURLs, req.MediaURLs))
 		ApplyUserPicture(&article.User)
 		return article, nil
 	}

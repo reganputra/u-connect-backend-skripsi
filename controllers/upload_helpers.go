@@ -24,7 +24,7 @@ func uploadFilesIfPresent(c *fiber.Ctx, fieldName, folder string) ([]string, err
 
 	var urls []string
 	for _, file := range files {
-		url, err := utils.UploadImage(config.Cloudinary, file, folder)
+		url, err := utils.UploadImage(config.R2, file, folder)
 		if err != nil {
 			// C-3: Compensate already-uploaded files so partial failures don't orphan assets.
 			cleanupUploadedAssets(urls...)
@@ -36,10 +36,10 @@ func uploadFilesIfPresent(c *fiber.Ctx, fieldName, folder string) ([]string, err
 	return urls, nil
 }
 
-// cleanupUploadedAssets deletes already-uploaded Cloudinary assets when a
+// cleanupUploadedAssets deletes already-uploaded R2 objects when a
 // subsequent validation or DB transaction fails (C-3 compensation).
 func cleanupUploadedAssets(urls ...string) {
-	utils.DeleteAssetsByURLs(config.Cloudinary, urls)
+	utils.DeleteAssetsByURLs(config.R2, urls)
 }
 
 func findMultipartFiles(form *multipart.Form, fieldName string) []*multipart.FileHeader {

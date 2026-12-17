@@ -379,7 +379,7 @@ func (s *feedService) UpdatePost(userID uint, postID uint, req PostRequest) (*mo
 		if err := s.postRepo.UpdatePostWithImages(post, req.ImageURLs); err != nil {
 			return nil, errors.New("gagal memperbarui postingan")
 		}
-		utils.DeleteAssetsByURLs(config.Cloudinary, replacedAssetURLs(oldURLs, req.ImageURLs))
+		utils.DeleteAssetsByURLs(config.R2, replacedAssetURLs(oldURLs, req.ImageURLs))
 		return post, nil
 	}
 	if err := s.postRepo.UpdatePost(post); err != nil {

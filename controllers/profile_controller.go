@@ -92,7 +92,7 @@ func uploadFileIfPresent(c *fiber.Ctx, fieldName, folder string) (string, error)
 	if err != nil || file == nil {
 		return "", nil
 	}
-	url, err := utils.UploadImage(config.Cloudinary, file, folder)
+	url, err := utils.UploadImage(config.R2, file, folder)
 	if err != nil {
 		return "", err
 	}
@@ -106,7 +106,7 @@ func uploadRawFileIfPresent(c *fiber.Ctx, fieldName, folder string) (string, err
 	if err != nil || file == nil {
 		return "", nil
 	}
-	url, err := utils.UploadFile(config.Cloudinary, file, folder)
+	url, err := utils.UploadFile(config.R2, file, folder)
 	if err != nil {
 		return "", err
 	}

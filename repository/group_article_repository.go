@@ -65,6 +65,7 @@ func (r *groupArticleRepository) FindGroupArticlesPaginated(groupID uint, page, 
 		Where("group_id = ?", groupID).
 		Preload("User").
 		Preload("User.Profile").
+		Preload("Medias").
 		Preload("Reactions").
 		Order("created_at desc").
 		Offset(offset).
