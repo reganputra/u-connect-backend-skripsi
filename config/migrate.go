@@ -59,6 +59,32 @@ var versionedMigrations = []schemaMigration{
 			return nil
 		},
 	},
+	{
+		version: 4,
+		name:    "feed_and_group_fk_indexes",
+		up: func(tx *gorm.DB) error {
+			stmts := []string{
+				`CREATE INDEX IF NOT EXISTS idx_posts_user_id ON posts(user_id) WHERE deleted_at IS NULL`,
+				`CREATE INDEX IF NOT EXISTS idx_posts_category ON posts(category) WHERE deleted_at IS NULL`,
+				`CREATE INDEX IF NOT EXISTS idx_comments_post_parent ON comments(post_id, parent_comment_id) WHERE deleted_at IS NULL`,
+				`CREATE INDEX IF NOT EXISTS idx_comments_user_id ON comments(user_id) WHERE deleted_at IS NULL`,
+				`CREATE INDEX IF NOT EXISTS idx_reactions_post_id ON reactions(post_id) WHERE deleted_at IS NULL`,
+				`CREATE INDEX IF NOT EXISTS idx_reactions_comment_id ON reactions(comment_id) WHERE deleted_at IS NULL`,
+				`CREATE INDEX IF NOT EXISTS idx_reactions_user_id ON reactions(user_id) WHERE deleted_at IS NULL`,
+				`CREATE INDEX IF NOT EXISTS idx_votes_post_id ON votes(post_id) WHERE deleted_at IS NULL`,
+				`CREATE INDEX IF NOT EXISTS idx_votes_comment_id ON votes(comment_id) WHERE deleted_at IS NULL`,
+				`CREATE INDEX IF NOT EXISTS idx_votes_user_id ON votes(user_id) WHERE deleted_at IS NULL`,
+				`CREATE INDEX IF NOT EXISTS idx_group_articles_group_id ON group_articles(group_id) WHERE deleted_at IS NULL`,
+				`CREATE INDEX IF NOT EXISTS idx_group_comments_article_parent ON group_comments(article_id, parent_comment_id) WHERE deleted_at IS NULL`,
+			}
+			for _, stmt := range stmts {
+				if err := tx.Exec(stmt).Error; err != nil {
+					return fmt.Errorf("create fk index (%s): %w", stmt, err)
+				}
+			}
+			return nil
+		},
+	},
 }
 
 // LatestSchemaVersion returns the highest defined migration version.
