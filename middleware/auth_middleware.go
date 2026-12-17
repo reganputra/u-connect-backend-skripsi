@@ -6,6 +6,7 @@ import (
 	"github.com/gofiber/fiber/v2"
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/reganputra/skripsi-backend/constant"
+	"github.com/reganputra/skripsi-backend/models"
 	"github.com/reganputra/skripsi-backend/repository"
 	"github.com/reganputra/skripsi-backend/utils"
 )
@@ -45,6 +46,10 @@ func unauthorized(c *fiber.Ctx) error {
 	return utils.ErrorResponse(c, fiber.StatusUnauthorized, "token tidak ada atau sesi tidak valid")
 }
 
+type authStateFinder interface {
+	FindAuthStateByID(id uint) (*models.User, error)
+}
+
 func validAccount(repo repository.UserRepository, claims jwt.MapClaims) bool {
 	if repo == nil {
 		return false
@@ -53,7 +58,12 @@ func validAccount(repo repository.UserRepository, claims jwt.MapClaims) bool {
 	if err != nil || claims["token_type"] != "access" {
 		return false
 	}
-	user, err := repo.FindUserByID(id)
+	var user *models.User
+	if slim, ok := repo.(authStateFinder); ok {
+		user, err = slim.FindAuthStateByID(id)
+	} else {
+		user, err = repo.FindUserByID(id)
+	}
 	return err == nil && user != nil && user.IsActive && user.TokenVersion == version && user.Role == claims["role"]
 }
 

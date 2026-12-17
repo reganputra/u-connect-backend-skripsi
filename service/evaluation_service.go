@@ -717,7 +717,7 @@ func (s *evaluationService) ExplainCBF(studentID, mentorID uint, customQuery str
 		return nil, fmt.Errorf("mentor dengan ID %d tidak ditemukan atau tidak aktif", mentorID)
 	}
 	targetDoc := snap.docs[mentorIdx]
-	mentorText := snap.texts[mentorIdx]
+	mentorText := buildMentorText(targetDoc)
 	mentorNormalizedVec := snap.normalizedVecs[mentorIdx]
 
 	// ── Step 3: Preprocessing & Tokenisasi ────────────────────────────────────
@@ -770,8 +770,8 @@ func (s *evaluationService) ExplainCBF(studentID, mentorID uint, customQuery str
 	}
 	for term := range queryUniqueTerms {
 		df := 0
-		for _, set := range snap.tokenSets {
-			if _, ok := set[term]; ok {
+		for _, vec := range snap.normalizedVecs {
+			if _, ok := vec[term]; ok {
 				df++
 			}
 		}

@@ -25,6 +25,7 @@ USER appuser
 # Expose the default port (can be overridden by PORT / APP_PORT at runtime)
 EXPOSE 8080
 
-ENV APP_PORT=8080
+ENV APP_PORT=8080 \
+    GOMEMLIMIT=512MiB
 
 CMD ["/app/server"]

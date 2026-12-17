@@ -35,15 +35,15 @@ type RecommendResult struct {
 	SimilarityScore float64            `json:"similarity_score"`
 }
 
-func toSet(tokens []string) map[string]struct{} {
-	set := make(map[string]struct{}, len(tokens))
-	for _, t := range tokens {
-		if t == "" {
-			continue
-		}
-		set[t] = struct{}{}
+func buildMentorText(d repository.MentorDoc) string {
+	uniqueInterests := deduplicateInterests(d.Skills, d.Interests)
+	uniqueCareerInterests := deduplicateInterests(d.Skills, d.CareerInterests)
+	parts := []string{
+		d.Skills, d.Skills,
+		uniqueInterests, uniqueCareerInterests,
+		d.MentorBio, d.Position, d.CompanyName, d.IndustryName, d.IndustryType, d.ExperienceText,
 	}
-	return set
+	return strings.Join(parts, " ")
 }
 
 // deduplicateInterests returns only the items in interests that are NOT already
@@ -79,8 +79,6 @@ type RecommendationService interface {
 // corpusCacheSnapshot is a consistent point-in-time read of all corpus cache fields.
 type corpusCacheSnapshot struct {
 	docs           []repository.MentorDoc
-	texts          []string
-	tokenSets      []map[string]struct{}
 	idf            map[string]float64
 	normalizedVecs []map[string]float64
 }
@@ -90,8 +88,6 @@ type corpusCacheSnapshot struct {
 type corpusCache struct {
 	mu             sync.RWMutex
 	docs           []repository.MentorDoc
-	tokenSets      []map[string]struct{}
-	texts          []string
 	idf            map[string]float64   // corpus-level IDF (mentor docs only)
 	normalizedVecs []map[string]float64 // L2-normalized TF-IDF vectors per mentor
 	loadedAt       time.Time
@@ -207,8 +203,6 @@ func (c *corpusCache) readFresh() (corpusCacheSnapshot, uint64, bool) {
 	if !c.loadedAt.IsZero() && time.Since(c.loadedAt) < cacheTTL {
 		return corpusCacheSnapshot{
 			docs:           c.docs,
-			texts:          c.texts,
-			tokenSets:      c.tokenSets,
 			idf:            c.idf,
 			normalizedVecs: c.normalizedVecs,
 		}, c.gen, true
@@ -235,20 +229,9 @@ func (s *recommendationService) loadCorpusWith(cache *corpusCache, sfKey string,
 			return corpusCacheSnapshot{}, err
 		}
 
-		texts := make([]string, len(docs))
-		sets := make([]map[string]struct{}, len(docs))
 		corpusTokens := make([][]string, len(docs))
 		for i, d := range docs {
-			uniqueInterests := deduplicateInterests(d.Skills, d.Interests)
-			uniqueCareerInterests := deduplicateInterests(d.Skills, d.CareerInterests)
-			parts := []string{
-				d.Skills, d.Skills,
-				uniqueInterests, uniqueCareerInterests,
-				d.MentorBio, d.Position, d.CompanyName, d.IndustryName, d.IndustryType, d.ExperienceText,
-			}
-			texts[i] = strings.Join(parts, " ")
-			corpusTokens[i] = tokenize(texts[i])
-			sets[i] = toSet(corpusTokens[i])
+			corpusTokens[i] = tokenize(buildMentorText(d))
 		}
 
 		idf := utils.BuildIDF(corpusTokens)
@@ -259,8 +242,6 @@ func (s *recommendationService) loadCorpusWith(cache *corpusCache, sfKey string,
 
 		snap := corpusCacheSnapshot{
 			docs:           docs,
-			texts:          texts,
-			tokenSets:      sets,
 			idf:            idf,
 			normalizedVecs: normVecs,
 		}
@@ -269,8 +250,6 @@ func (s *recommendationService) loadCorpusWith(cache *corpusCache, sfKey string,
 		// Only cache if no invalidation occurred while the DB query was in flight.
 		if cache.gen == startGen {
 			cache.docs = docs
-			cache.texts = texts
-			cache.tokenSets = sets
 			cache.idf = idf
 			cache.normalizedVecs = normVecs
 			cache.loadedAt = time.Now()
@@ -307,10 +286,29 @@ func (s *recommendationService) recommend(studentText string, topN int, load fun
 	studentTokens := tokenize(cleanedQuery)
 	studentVec := utils.L2Normalize(utils.TFIDFVector(studentTokens, snap.idf))
 
-	results := make([]RecommendResult, len(snap.docs))
-	for i, doc := range snap.docs {
-		textScore := dotProduct(studentVec, snap.normalizedVecs[i])
+	// Score and filter before materializing RecommendResult + ScoreBreakdown maps only for topN winners.
+	type scoredDoc struct {
+		idx   int
+		score float64
+	}
+	hits := make([]scoredDoc, 0, min(len(snap.docs), 64))
+	for i := range snap.docs {
+		if textScore := dotProduct(studentVec, snap.normalizedVecs[i]); textScore >= minScore {
+			hits = append(hits, scoredDoc{idx: i, score: textScore})
+		}
+	}
 
+	sort.Slice(hits, func(i, j int) bool {
+		return hits[i].score > hits[j].score
+	})
+
+	if topN > 0 && topN < len(hits) {
+		hits = hits[:topN]
+	}
+
+	results := make([]RecommendResult, len(hits))
+	for i, h := range hits {
+		doc := snap.docs[h.idx]
 		results[i] = RecommendResult{
 			UserID:          doc.UserID,
 			Name:            doc.Name,
@@ -325,27 +323,11 @@ func (s *recommendationService) recommend(studentText string, topN int, load fun
 			IndustryType:    doc.IndustryType,
 			YearsExperience: doc.YearsExperience,
 			ScoreBreakdown: map[string]float64{
-				"text_similarity": textScore,
+				"text_similarity": h.score,
 			},
 			MentorQuota:     doc.MentorQuota,
-			SimilarityScore: textScore,
+			SimilarityScore: h.score,
 		}
-	}
-
-	filtered := results[:0]
-	for _, r := range results {
-		if r.SimilarityScore >= minScore {
-			filtered = append(filtered, r)
-		}
-	}
-	results = filtered
-
-	sort.Slice(results, func(i, j int) bool {
-		return results[i].SimilarityScore > results[j].SimilarityScore
-	})
-
-	if topN > 0 && topN < len(results) {
-		results = results[:topN]
 	}
 
 	return results, nil
