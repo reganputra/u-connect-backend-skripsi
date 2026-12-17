@@ -2,7 +2,6 @@ package controllers
 
 import (
 	"github.com/gofiber/fiber/v2"
-	"github.com/golang-jwt/jwt/v5"
 	"github.com/reganputra/skripsi-backend/constant"
 	"github.com/reganputra/skripsi-backend/service"
 	"github.com/reganputra/skripsi-backend/utils"
@@ -16,34 +15,8 @@ func NewAnnouncementController(svc service.AnnouncementService) *AnnouncementCon
 	return &AnnouncementController{svc: svc}
 }
 
-func getAdminIDFromCtx(c *fiber.Ctx) (uint, error) {
-	user, ok := c.Locals("user").(*jwt.Token)
-	if !ok {
-		return 0, fiber.ErrUnauthorized
-	}
-	claims, ok := user.Claims.(jwt.MapClaims)
-	if !ok {
-		return 0, fiber.ErrUnauthorized
-	}
-	id, _ := claims["user_id"].(float64)
-	return uint(id), nil
-}
-
-func getUserRoleFromCtx(c *fiber.Ctx) string {
-	user, ok := c.Locals("user").(*jwt.Token)
-	if !ok {
-		return ""
-	}
-	claims, ok := user.Claims.(jwt.MapClaims)
-	if !ok {
-		return ""
-	}
-	role, _ := claims["role"].(string)
-	return role
-}
-
 func (ctrl *AnnouncementController) CreateBroadcast(c *fiber.Ctx) error {
-	adminID, err := getAdminIDFromCtx(c)
+	adminID, err := getUserIDFromToken(c)
 	if err != nil {
 		return utils.ErrorResponse(c, fiber.StatusUnauthorized, "tidak terautentikasi")
 	}
@@ -55,10 +28,34 @@ func (ctrl *AnnouncementController) CreateBroadcast(c *fiber.Ctx) error {
 
 	a, err := ctrl.svc.CreateBroadcast(adminID, req, c.IP(), c.Get("User-Agent"))
 	if err != nil {
-		return utils.ErrorResponse(c, fiber.StatusBadRequest, err.Error())
+		return respondServiceError(c, err, fiber.StatusInternalServerError)
 	}
 
 	return utils.SuccessResponse(c, fiber.StatusCreated, a)
+}
+
+func (ctrl *AnnouncementController) UpdateAnnouncement(c *fiber.Ctx) error {
+	adminID, err := getUserIDFromToken(c)
+	if err != nil {
+		return utils.ErrorResponse(c, fiber.StatusUnauthorized, "tidak terautentikasi")
+	}
+
+	id, ok := utils.MustParseIDParam(c, "id", "pengumuman")
+	if !ok {
+		return nil
+	}
+
+	var req service.UpdateAnnouncementRequest
+	if err := c.BodyParser(&req); err != nil {
+		return utils.ErrorResponse(c, fiber.StatusBadRequest, "body permintaan tidak valid")
+	}
+
+	a, err := ctrl.svc.UpdateAnnouncement(adminID, id, req, c.IP(), c.Get("User-Agent"))
+	if err != nil {
+		return respondServiceError(c, err, fiber.StatusInternalServerError)
+	}
+
+	return utils.SuccessResponse(c, fiber.StatusOK, a)
 }
 
 func (ctrl *AnnouncementController) GetAnnouncements(c *fiber.Ctx) error {
@@ -71,7 +68,7 @@ func (ctrl *AnnouncementController) GetAnnouncements(c *fiber.Ctx) error {
 }
 
 func (ctrl *AnnouncementController) DeleteAnnouncement(c *fiber.Ctx) error {
-	adminID, err := getAdminIDFromCtx(c)
+	adminID, err := getUserIDFromToken(c)
 	if err != nil {
 		return utils.ErrorResponse(c, fiber.StatusUnauthorized, "tidak terautentikasi")
 	}
@@ -82,14 +79,14 @@ func (ctrl *AnnouncementController) DeleteAnnouncement(c *fiber.Ctx) error {
 	}
 
 	if err := ctrl.svc.DeleteAnnouncement(adminID, id, c.IP(), c.Get("User-Agent")); err != nil {
-		return respondServiceError(c, err, fiber.StatusBadRequest)
+		return respondServiceError(c, err, fiber.StatusInternalServerError)
 	}
 
 	return utils.SuccessResponse(c, fiber.StatusOK, fiber.Map{"message": "pengumuman berhasil dihapus"})
 }
 
 func (ctrl *AnnouncementController) GetActiveBanners(c *fiber.Ctx) error {
-	role := getUserRoleFromCtx(c)
+	role, _ := getUserRoleFromToken(c)
 	items, err := ctrl.svc.GetActiveBanners(role)
 	if err != nil {
 		return utils.ErrorResponse(c, fiber.StatusInternalServerError, err.Error())

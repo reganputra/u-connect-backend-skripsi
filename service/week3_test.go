@@ -67,6 +67,13 @@ func (r *memNotificationRepo) Create(n *models.Notification) error {
 	return nil
 }
 
+func (r *memNotificationRepo) CreateBatch(notifications []*models.Notification) error {
+	for _, n := range notifications {
+		n.ID = uint(r.created.Add(1))
+	}
+	return nil
+}
+
 func (r *memNotificationRepo) ResolveRedirectURL(userID uint, refType string, refID uint) string {
 	return "/announcements"
 }
@@ -161,6 +168,9 @@ func TestAnnouncement10kUsersUsesBoundedWorkers(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
+	if err := annSvc.Shutdown(ctx); err != nil {
+		t.Fatalf("AnnouncementService Shutdown: %v", err)
+	}
 	if err := notifSvc.Shutdown(ctx); err != nil {
 		t.Fatalf("Shutdown: %v", err)
 	}

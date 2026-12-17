@@ -88,6 +88,7 @@ func (t *inMemoryNotificationThrottler) Allow(_ context.Context, key string, ttl
 
 type NotificationService interface {
 	Notify(userID uint, notifType, title, body, refType string, refID uint) error
+	NotifyBulk(userIDs []uint, notifType, title, body, refType string, refID uint, redirectURL string) error
 	NotifyThrottled(userID uint, notifType, title, body, refType string, refID uint, throttle time.Duration) error
 	SetThrottler(throttler NotificationThrottler)
 	PublishPersisted(n *models.Notification)
@@ -240,6 +241,37 @@ func (s *notificationService) Notify(userID uint, notifType, title, body, refTyp
 		refType:    refType,
 		refID:      refID,
 	})
+	return nil
+}
+
+// NotifyBulk batch-inserts notifications in chunks of 500 with RedirectURL
+// pre-populated, then pushes each committed row via the bounded worker pool.
+func (s *notificationService) NotifyBulk(userIDs []uint, notifType, title, body, refType string, refID uint, redirectURL string) error {
+	const chunkSize = 500
+	for start := 0; start < len(userIDs); start += chunkSize {
+		end := start + chunkSize
+		if end > len(userIDs) {
+			end = len(userIDs)
+		}
+		batch := make([]*models.Notification, 0, end-start)
+		for _, uid := range userIDs[start:end] {
+			batch = append(batch, &models.Notification{
+				UserID:           uid,
+				NotificationType: notifType,
+				Title:            title,
+				Body:             body,
+				ReferenceType:    refType,
+				ReferenceID:      refID,
+				RedirectURL:      redirectURL,
+			})
+		}
+		if err := s.repo.CreateBatch(batch); err != nil {
+			return err
+		}
+		for _, n := range batch {
+			s.PublishPersisted(n)
+		}
+	}
 	return nil
 }
 

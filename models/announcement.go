@@ -5,7 +5,7 @@ import "time"
 type Announcement struct {
 	ID         uint       `gorm:"primaryKey" json:"id"`
 	AdminID    uint       `gorm:"not null;index" json:"admin_id"`
-	Admin      User       `gorm:"foreignKey:AdminID" json:"admin"`
+	Admin      *User      `gorm:"foreignKey:AdminID" json:"admin,omitempty"`
 	Title      string     `gorm:"type:varchar(150);not null" json:"title"`
 	Message    string     `gorm:"type:text;not null" json:"message"`
 	ActionURL  *string    `gorm:"type:varchar(255)" json:"action_url"`
