@@ -9,6 +9,7 @@ import (
 
 type AnnouncementRepository interface {
 	Create(a *models.Announcement) error
+	Update(a *models.Announcement) error
 	FindAll(page, limit int) ([]models.Announcement, int64, error)
 	FindActiveBanners(userRole string) ([]models.Announcement, error)
 	FindByID(id uint) (*models.Announcement, error)
@@ -25,6 +26,10 @@ func NewAnnouncementRepository(db *gorm.DB) AnnouncementRepository {
 
 func (r *announcementRepository) Create(a *models.Announcement) error {
 	return r.db.Create(a).Error
+}
+
+func (r *announcementRepository) Update(a *models.Announcement) error {
+	return r.db.Save(a).Error
 }
 
 func (r *announcementRepository) FindAll(page, limit int) ([]models.Announcement, int64, error) {
@@ -64,6 +69,8 @@ func (r *announcementRepository) FindActiveBanners(userRole string) ([]models.An
 
 	if userRole != "" {
 		query = query.Where("target_role = 'all' OR target_role = ?", userRole)
+	} else {
+		query = query.Where("target_role = 'all'")
 	}
 
 	err := query.Order("created_at DESC").Find(&items).Error

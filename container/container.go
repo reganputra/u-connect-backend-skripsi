@@ -19,6 +19,7 @@ type AppContainer struct {
 	AnalyticsRepo   repository.AnalyticsRepository
 	PageViewBatcher *middleware.PageViewBatcher
 	NotifSvc        service.NotificationService
+	AnnouncementSvc service.AnnouncementService
 	MessageSvc      service.MessageService
 	RecommendSvc    service.RecommendationService
 
@@ -120,6 +121,7 @@ func BuildWithRedis(db *gorm.DB, hub *ws.Hub, redisClient *redis.Client) *AppCon
 		AnalyticsRepo:    analyticsRepo,
 		PageViewBatcher:  pageViewBatcher,
 		NotifSvc:         notifSvc,
+		AnnouncementSvc:  announcementSvc,
 		MessageSvc:       messageSvc,
 		RecommendSvc:     recommendSvc,
 		AuthCtrl:         controllers.NewAuthController(authSvc),

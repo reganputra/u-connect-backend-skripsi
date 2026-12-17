@@ -10,6 +10,7 @@ import (
 
 type NotificationRepository interface {
 	Create(n *models.Notification) error
+	CreateBatch(notifications []*models.Notification) error
 	UpdateRedirectURL(id uint, url string) error
 	MarkDelivered(id uint, deliveredAt time.Time) error
 	ResolveRedirectURL(userID uint, refType string, refID uint) string
@@ -30,6 +31,13 @@ func NewNotificationRepository(db *gorm.DB) NotificationRepository {
 
 func (r *notificationRepository) Create(n *models.Notification) error {
 	return r.db.Create(n).Error
+}
+
+func (r *notificationRepository) CreateBatch(notifications []*models.Notification) error {
+	if len(notifications) == 0 {
+		return nil
+	}
+	return r.db.CreateInBatches(notifications, 500).Error
 }
 
 func (r *notificationRepository) UpdateRedirectURL(id uint, url string) error {
@@ -108,6 +116,14 @@ func (r *notificationRepository) ResolveRedirectURL(userID uint, refType string,
 			}
 		}
 		return "/messages"
+	case "announcement":
+		if r.db != nil {
+			var a models.Announcement
+			if err := r.db.Select("id", "action_url").First(&a, refID).Error; err == nil && a.ActionURL != nil {
+				return *a.ActionURL
+			}
+		}
+		return ""
 	default:
 		return ""
 	}

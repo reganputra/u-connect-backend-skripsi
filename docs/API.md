@@ -21,6 +21,7 @@ Request body must include `Content-Type: application/json` for JSON endpoints or
 - [Jobs](#jobs)
 - [Content Reporting](#content-reporting)
 - [Notifications](#notifications)
+- [Announcements & Broadcasts](#announcements--broadcasts)
 - [Categories](#categories)
 - [Mentoring Module](#mentoring-module)
 - [Message Module](#message-module)
@@ -4031,6 +4032,49 @@ Allowed methods: `GET, POST, PUT, PATCH, DELETE, OPTIONS`
 Allowed headers: `Origin, Content-Type, Accept, Authorization, Sec-WebSocket-Key, Sec-WebSocket-Version, Sec-WebSocket-Extensions, Sec-WebSocket-Protocol, Connection, Upgrade`
 
 All responses also include `X-Request-ID` and Helmet security headers (`X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy`, plus `Strict-Transport-Security` when `APP_ENV=production`).
+
+---
+
+## Announcements & Broadcasts
+
+| Method | Endpoint                        | Auth          | Description                                              |
+| ------ | ------------------------------- | ------------- | -------------------------------------------------------- |
+| GET    | `/api/announcements/active`     | ✅ (any role) | Active sticky banners for the current user's role        |
+| POST   | `/api/admin/announcements`      | ✅ (`admin`)  | Create announcement & broadcast notifications async      |
+| GET    | `/api/admin/announcements`      | ✅ (`admin`)  | Paginated list of all announcements                      |
+| PATCH  | `/api/admin/announcements/:id`  | ✅ (`admin`)  | Update text/banner/expiry without re-broadcasting        |
+| DELETE | `/api/admin/announcements/:id`  | ✅ (`admin`)  | Delete announcement                                      |
+
+### GET `/api/announcements/active` — Active Banners
+
+Returns non-expired announcements where `is_banner = true` and `target_role` is `"all"` or matches the authenticated user's role.
+
+### POST `/api/admin/announcements` — Create Broadcast
+
+**Body (JSON):**
+
+```json
+{
+  "title": "Campus Career Fair 2026",
+  "message": "Register before Friday!",
+  "action_url": "/events/42",
+  "action_text": "View Event",
+  "target_role": "all",
+  "priority": "info",
+  "is_banner": true,
+  "expires_at": "2026-12-31T23:59:59Z"
+}
+```
+
+- `title` (required, max 150 chars), `message` (required)
+- `target_role`: `all` (default) | `student` | `alumni` | `partner`
+- `priority`: `info` (default) | `warning` | `urgent`
+- `action_url` (optional, max 255 chars): must start with `/`, `http://`, or `https://` (also saved as `RedirectURL` on broadcast notifications)
+- `action_text` (optional, max 50 chars)
+
+### PATCH `/api/admin/announcements/:id` — Update Announcement
+
+Accepts any subset of `title`, `message`, `action_url`, `action_text`, `target_role`, `priority`, `is_banner`, `expires_at`, plus `"clear_expires_at": true` to remove expiry. Does **not** re-broadcast notifications.
 
 ---
 

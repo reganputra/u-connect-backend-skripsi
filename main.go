@@ -238,9 +238,10 @@ func main() {
 		// 2. Cancel context → stops schedulers
 		cancelSchedulers()
 
-		// 3. Flush buffered PageViews, drain bounded notification pool, and stop cache invalidation listener
+		// 3. Flush buffered PageViews, wait for in-flight broadcasts, drain bounded notification pool, and stop cache invalidation listener
 		drainCtx, drainCancel := context.WithTimeout(context.Background(), 5*time.Second)
 		_ = c.PageViewBatcher.Shutdown(drainCtx)
+		_ = c.AnnouncementSvc.Shutdown(drainCtx)
 		_ = c.NotifSvc.Shutdown(drainCtx)
 		drainCancel()
 		c.RecommendSvc.Close()

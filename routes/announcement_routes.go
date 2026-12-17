@@ -14,5 +14,6 @@ func RegisterAnnouncementRoutes(app *fiber.App, ctrl *controllers.AnnouncementCo
 	admin := app.Group("/api/admin/announcements", middleware.Protected(), middleware.RequireRole("admin"))
 	admin.Post("/", ctrl.CreateBroadcast)
 	admin.Get("/", ctrl.GetAnnouncements)
+	admin.Patch("/:id", ctrl.UpdateAnnouncement)
 	admin.Delete("/:id", ctrl.DeleteAnnouncement)
 }
