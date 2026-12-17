@@ -52,6 +52,15 @@ func (r *userRepository) FindUserByID(id uint) (*models.User, error) {
 	return &user, nil
 }
 
+// FindAuthStateByID fetches only the columns needed by auth middleware on every request.
+func (r *userRepository) FindAuthStateByID(id uint) (*models.User, error) {
+	var user models.User
+	if err := r.db.Select("id", "is_active", "token_version", "role").First(&user, id).Error; err != nil {
+		return nil, err
+	}
+	return &user, nil
+}
+
 func (r *userRepository) CreateUser(user *models.User) error {
 	return r.db.Create(user).Error
 }

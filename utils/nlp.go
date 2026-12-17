@@ -2,28 +2,41 @@ package utils
 
 import (
 	"math"
-	"regexp"
 	"strings"
 )
 
 // ─── Text Cleaning ────────────────────────────────────────────────────────────
 
-var nonAlpha = regexp.MustCompile(`[^a-zA-Z\s]`)
-
 // Tokenize menjalankan seluruh alur kerja NLP: konversi huruf besar-kecil → pembersihan → tokenisasi → penghapusan kata pengisi → stemming.
-// Input dapat berupa teks yang dipisahkan koma (keterampilan/minat) atau teks bebas.
+// Single-pass ASCII normalization avoids per-call Replacer/regexp allocations.
 func Tokenize(text string) []string {
-	// Ganti koma/tanda hubung dengan spasi agar "machine-learning" dan "Python, Go" terpisah dengan benar
-	text = strings.NewReplacer(",", " ", "-", " ", "_", " ", "/", " ").Replace(text)
-	text = strings.ToLower(text)
-	text = nonAlpha.ReplaceAllString(text, " ")
+	buf := make([]byte, len(text))
+	for i := 0; i < len(text); i++ {
+		b := text[i]
+		switch {
+		case b >= 'a' && b <= 'z':
+			buf[i] = b
+		case b >= 'A' && b <= 'Z':
+			buf[i] = b + ('a' - 'A')
+		default:
+			buf[i] = ' '
+		}
+	}
+	clean := string(buf)
 
-	words := strings.Fields(text)
-	result := make([]string, 0, len(words))
-	for _, w := range words {
-		if len(w) < 2 {
+	result := make([]string, 0, len(clean)/6+1)
+	for i := 0; i < len(clean); {
+		for i < len(clean) && clean[i] == ' ' {
+			i++
+		}
+		start := i
+		for i < len(clean) && clean[i] != ' ' {
+			i++
+		}
+		if i-start < 2 {
 			continue
 		}
+		w := clean[start:i]
 		if idStopwords[w] || enStopwords[w] {
 			continue
 		}
