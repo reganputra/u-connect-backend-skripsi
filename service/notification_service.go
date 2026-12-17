@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"log"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/redis/go-redis/v9"
@@ -114,7 +113,8 @@ type notificationService struct {
 	throttler   NotificationThrottler
 	jobs        chan notificationJob
 	quit        chan struct{}
-	closed      atomic.Bool
+	closeMu     sync.RWMutex
+	closed      bool
 	closeOnce   sync.Once
 	wg          sync.WaitGroup
 }
@@ -171,7 +171,9 @@ func (s *notificationService) processJob(job notificationJob) {
 }
 
 func (s *notificationService) enqueue(job notificationJob) {
-	if s.closed.Load() {
+	s.closeMu.RLock()
+	defer s.closeMu.RUnlock()
+	if s.closed {
 		metrics.NotificationDropped.IncReason("shutdown")
 		return
 	}
@@ -203,9 +205,12 @@ func (s *notificationService) enqueue(job notificationJob) {
 // until completion or ctx cancellation.
 func (s *notificationService) Shutdown(ctx context.Context) error {
 	s.closeOnce.Do(func() {
-		s.closed.Store(true)
+		// Unblock any enqueue waiting on s.quit before taking closeMu.Lock.
 		close(s.quit)
+		s.closeMu.Lock()
+		s.closed = true
 		close(s.jobs)
+		s.closeMu.Unlock()
 	})
 	done := make(chan struct{})
 	go func() {

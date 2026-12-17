@@ -135,6 +135,8 @@ func WSHandler(hub *Hub, msgSvc service.MessageService, userRepo repository.User
 		// ── 4. Write pump (hub → client) ──────────────────────────────────────
 		// This goroutine is the sole owner of c.WriteMessage, which eliminates
 		// data races on the underlying net.Conn.
+		readDone := make(chan struct{})
+		defer close(readDone)
 		go func() {
 			defer c.Close()
 			ticker := time.NewTicker(pingPeriod)
@@ -168,6 +170,12 @@ func WSHandler(hub *Hub, msgSvc service.MessageService, userRepo repository.User
 
 				case <-client.Done:
 					log.Printf("[WS/PUMP] INFO  pump stopped (connection replaced by new session) — userID: %d", userID)
+					return
+
+				case <-readDone:
+					return
+
+				case <-hub.quit:
 					return
 				}
 			}

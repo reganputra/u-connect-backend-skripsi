@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/signal"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -201,8 +202,9 @@ func main() {
 
 	// ── Background Schedulers (with context for graceful shutdown) ──────────────
 	schedulerCtx, cancelSchedulers := context.WithCancel(context.Background())
-	go scheduler.StartEventReminderScheduler(schedulerCtx, db, c.NotifSvc)
-	go scheduler.StartEventStatusScheduler(schedulerCtx, db)
+	var schedulerWg sync.WaitGroup
+	schedulerWg.Go(func() { scheduler.StartEventReminderScheduler(schedulerCtx, db, c.NotifSvc) })
+	schedulerWg.Go(func() { scheduler.StartEventStatusScheduler(schedulerCtx, db) })
 	// go scheduler.StartAnalyticsSnapshotScheduler(schedulerCtx, c.AnalyticsCtrl.Svc())
 	// Backfill: compute snapshots for last 90 days on first boot
 	// go func() {
@@ -235,11 +237,20 @@ func main() {
 			log.Printf("⚠️  App shutdown error: %v", err)
 		}
 
-		// 2. Cancel context → stops schedulers
+		// 2. Cancel context → stop and wait for in-flight schedulers
 		cancelSchedulers()
+		drainCtx, drainCancel := context.WithTimeout(context.Background(), 5*time.Second)
+		schedDone := make(chan struct{})
+		go func() {
+			schedulerWg.Wait()
+			close(schedDone)
+		}()
+		select {
+		case <-schedDone:
+		case <-drainCtx.Done():
+		}
 
 		// 3. Flush buffered PageViews, wait for in-flight broadcasts, drain bounded notification pool, and stop cache invalidation listener
-		drainCtx, drainCancel := context.WithTimeout(context.Background(), 5*time.Second)
 		_ = c.PageViewBatcher.Shutdown(drainCtx)
 		_ = c.AnnouncementSvc.Shutdown(drainCtx)
 		_ = c.NotifSvc.Shutdown(drainCtx)

@@ -4,7 +4,6 @@ import (
 	"context"
 	"strconv"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/gofiber/fiber/v2"
@@ -49,7 +48,8 @@ type PageViewBatcher struct {
 	flushInterval time.Duration
 	maxBatchSize  int
 	queue         chan models.PageView
-	closed        atomic.Bool
+	closeMu       sync.RWMutex
+	closed        bool
 	closeOnce     sync.Once
 	wg            sync.WaitGroup
 
@@ -80,9 +80,16 @@ func NewPageViewBatcher(writer PageViewBatchWriter, flushInterval time.Duration,
 // RecordPageView deduplicates authenticated views in-memory and enqueues the
 // view into the batcher channel without blocking the HTTP request path.
 func (b *PageViewBatcher) RecordPageView(targetType string, targetID uint, userID *uint, cooldown time.Duration) error {
-	if b == nil || b.writer == nil || b.closed.Load() {
+	if b == nil || b.writer == nil {
 		return nil
 	}
+	b.closeMu.RLock()
+	if b.closed {
+		b.closeMu.RUnlock()
+		return nil
+	}
+	b.closeMu.RUnlock()
+
 	now := time.Now().UTC()
 	if userID != nil && cooldown > 0 {
 		key := viewCooldownKey{userID: *userID, targetType: targetType, targetID: targetID}
@@ -111,11 +118,15 @@ func (b *PageViewBatcher) RecordPageView(targetType string, targetID uint, userI
 		TargetType: targetType,
 		TargetID:   targetID,
 	}
-	select {
-	case b.queue <- view:
-	default:
-		// Drop excess analytics events under extreme saturation to protect request latency.
+	b.closeMu.RLock()
+	if !b.closed {
+		select {
+		case b.queue <- view:
+		default:
+			// Drop excess analytics events under extreme saturation to protect request latency.
+		}
 	}
+	b.closeMu.RUnlock()
 	return nil
 }
 
@@ -158,8 +169,10 @@ func (b *PageViewBatcher) Shutdown(ctx context.Context) error {
 		return nil
 	}
 	b.closeOnce.Do(func() {
-		b.closed.Store(true)
+		b.closeMu.Lock()
+		b.closed = true
 		close(b.queue)
+		b.closeMu.Unlock()
 	})
 	done := make(chan struct{})
 	go func() {
