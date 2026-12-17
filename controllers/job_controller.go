@@ -166,18 +166,8 @@ func (ctrl *JobController) ApplyForJobHandler(c *fiber.Ctx) error {
 	if err != nil {
 		return respondServiceError(c, err, fiber.StatusInternalServerError)
 	}
-	usedResumeURLFallback := false
 	if resumeURL == "" {
 		resumeURL = strings.TrimSpace(c.FormValue("resume_url"))
-		usedResumeURLFallback = resumeURL != ""
-	}
-	if usedResumeURLFallback {
-		isCloudinaryURL := strings.Contains(resumeURL, "res.cloudinary.com")
-		isImageDelivery := strings.Contains(resumeURL, "/image/upload/")
-		isAuthenticatedRaw := strings.Contains(resumeURL, "/raw/authenticated/")
-		if isCloudinaryURL && (isImageDelivery || isAuthenticatedRaw) {
-			return utils.ErrorResponse(c, fiber.StatusBadRequest, "resume_url Cloudinary tidak valid: gunakan file upload `resume` atau URL `/raw/upload/`")
-		}
 	}
 	if resumeURL == "" {
 		return utils.ErrorResponse(c, fiber.StatusBadRequest, "resume wajib diunggah")

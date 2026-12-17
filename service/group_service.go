@@ -657,7 +657,7 @@ func (s *groupService) UpdateGroupArticle(userID uint, articleID uint, req Group
 		if err := s.articleRepo.UpdateArticleWithImages(article, req.MediaURLs); err != nil {
 			return nil, errors.New("gagal memperbarui media artikel")
 		}
-		utils.DeleteAssetsByURLs(config.Cloudinary, replacedAssetURLs(oldURLs, req.MediaURLs))
+		utils.DeleteAssetsByURLs(config.R2, replacedAssetURLs(oldURLs, req.MediaURLs))
 		ApplyUserPicture(&article.User)
 		return article, nil
 	}

@@ -360,11 +360,11 @@ func (s *jobService) GetApplicants(userID, jobID uint) ([]models.JobApplication,
 	for i := range apps {
 		ApplyUserPicture(&apps[i].User)
 		resumeURL := strings.TrimSpace(apps[i].ResumeURL)
-		if resumeURL == "" || !strings.Contains(strings.ToLower(resumeURL), "cloudinary.com") {
+		if resumeURL == "" || config.R2 == nil {
 			continue
 		}
 
-		signedURL, signErr := utils.BuildCloudinaryTemporaryDownloadURL(config.Cloudinary, resumeURL, time.Hour)
+		signedURL, signErr := utils.BuildTemporaryDownloadURL(config.R2, resumeURL, time.Hour)
 		if signErr == nil && signedURL != "" {
 			apps[i].ResumeURL = signedURL
 		}

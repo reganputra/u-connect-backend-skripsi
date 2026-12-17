@@ -27,7 +27,7 @@ Request body must include `Content-Type: application/json` for JSON endpoints or
 - [Message Module](#message-module)
 - [Follow Module](#follow-module)
 - [Engagement Analytics (Admin)](#engagement-analytics-admin)
-- [Cloudinary Upload Reference](#cloudinary-upload-reference)
+- [Object Storage Upload Reference (Cloudflare R2)](#object-storage-upload-reference-cloudflare-r2)
 - [Health, Readiness & Metrics](#health-readiness--metrics)
 
 ---
@@ -1816,7 +1816,7 @@ Returns paginated jobs where `UserID` equals the authenticated user.
 
 ### GET `/api/jobs/:id/applicants` — Resume URL Contract
 
-- For Cloudinary-based resumes, `ResumeURL` is returned as a signed temporary download URL.
+- For R2-stored resumes, `ResumeURL` is returned as a 1-hour presigned download URL.
 - Signed URL validity is currently 1 hour from response time.
 - The URL may change on every request and should be opened immediately by frontend.
 - Frontend should not persist this signed URL for long-term reuse.
@@ -3977,15 +3977,15 @@ Returns the most-viewed content items within a time window, ranked by view count
 
 ---
 
-## Cloudinary Upload Reference
+## Object Storage Upload Reference (Cloudflare R2)
 
-Every file field is **optional** — omit to skip upload. Files are validated pre-upload via magic-byte MIME sniffing:
+Every file field is **optional** — omit to skip upload. Files are validated pre-upload via magic-byte MIME sniffing and uploaded to Cloudflare R2 (`R2_BUCKET_NAME`):
 
 - **Images:** `image/jpeg`, `image/png`, `image/webp` — max **5 MB** (`400 Bad Request` on invalid MIME/size)
 - **Raw / Resume:** `application/pdf`, images, `doc`, `docx`, `zip` — max **10 MB** (`400 Bad Request` on invalid MIME/size)
 - **Global HTTP body limit:** **10 MB** (`413 Payload Too Large`)
 
-| Module           | Form field                           | Cloudinary folder                 | Endpoint                            |
+| Module           | Form field                           | R2 key prefix                     | Endpoint                            |
 | ---------------- | ------------------------------------ | --------------------------------- | ----------------------------------- |
 | Profile picture  | `picture`                            | `alumni-platform/profiles`        | POST/PUT `/api/profile`             |
 | Feed post image  | `images` (array) or `image` (single) | `alumni-platform/feed`            | POST/PUT `/api/feed`                |

@@ -45,8 +45,8 @@ func main() {
 	// Connect to the database
 	config.ConnectDB()
 
-	// Initialize Cloudinary
-	config.ConnectCloudinary()
+	// Initialize Cloudflare R2 object storage
+	config.ConnectR2()
 
 	// ── C-1: Synchronous migration before serving traffic (no background goroutine).
 	// Set SKIP_MIGRATIONS=true when migrations are run out-of-band via `go run ./cmd/migrate`.
