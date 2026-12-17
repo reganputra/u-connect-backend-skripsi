@@ -92,18 +92,23 @@ func NewFixedWindowRateLimiter(maxReq int, window time.Duration) fiber.Handler {
 	}
 	var mu sync.Mutex
 	buckets := make(map[string]*bucket)
+	var lastSweep time.Time
 
 	return func(c *fiber.Ctx) error {
 		ip := c.IP()
 		now := time.Now()
 
 		mu.Lock()
-		if len(buckets) > 10000 {
+		if len(buckets) > 10000 && now.Sub(lastSweep) >= window {
 			for k, b := range buckets {
 				if now.After(b.resetAt) {
 					delete(buckets, k)
 				}
 			}
+			if len(buckets) > 10000 {
+				buckets = make(map[string]*bucket)
+			}
+			lastSweep = now
 		}
 		b, ok := buckets[ip]
 		if !ok || now.After(b.resetAt) {

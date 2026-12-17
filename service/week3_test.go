@@ -183,6 +183,33 @@ func TestAnnouncement10kUsersUsesBoundedWorkers(t *testing.T) {
 	}
 }
 
+func TestNotificationServiceConcurrentEnqueueAndShutdownNoPanic(t *testing.T) {
+	nRepo := &memNotificationRepo{}
+	deliverer := &concurrencyTrackingDeliverer{delay: 20 * time.Microsecond}
+	notifSvc := NewNotificationServiceWithBounds(nRepo, deliverer, 4, 8)
+
+	var wg sync.WaitGroup
+	for g := 0; g < 16; g++ {
+		wg.Add(1)
+		go func(id int) {
+			defer wg.Done()
+			for i := 0; i < 100; i++ {
+				n := &models.Notification{UserID: uint(id + 1)}
+				n.ID = uint(id*1000 + i + 1)
+				notifSvc.PublishPersisted(n)
+			}
+		}(g)
+	}
+
+	time.Sleep(2 * time.Millisecond)
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	if err := notifSvc.Shutdown(ctx); err != nil {
+		t.Fatalf("Shutdown: %v", err)
+	}
+	wg.Wait()
+}
+
 // ── M-5: Sentinel Errors ─────────────────────────────────────────────────────
 
 func TestTypedSentinelErrorsUnwrapCleanly(t *testing.T) {
