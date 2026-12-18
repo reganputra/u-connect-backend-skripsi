@@ -22,7 +22,7 @@ For frontend teams, read the integration guardrails in
 | Database      | PostgreSQL 17 (versioned `schema_migrations`, `SKIP LOCKED` scheduler)           |
 | Cache / PubSub| Redis 7 (cross-replica WS delivery, WS tickets, cache invalidation, throttling)  |
 | Auth          | JWT (`golang-jwt/jwt/v5`) — 15m access + rotating HttpOnly `SameSite=Strict` refresh cookie + DB `token_version` revocation |
-| Storage       | [Cloudinary](https://cloudinary.com/) (pre-upload MIME/size validation + rollback)|
+| Storage       | [Cloudflare R2](https://developers.cloudflare.com/r2/) (S3-compatible, pre-upload MIME/size validation + rollback)|
 | Observability | `log/slog` (JSON in production) + Prometheus `GET /metrics`                      |
 | Language      | Go 1.25                                                                          |
 
@@ -33,7 +33,7 @@ For frontend teams, read the integration guardrails in
 ```
 backend-skripsi/
 ├── cmd/migrate/      # Standalone migration CLI (`go run ./cmd/migrate`)
-├── config/           # DB, Redis, Cloudinary, and versioned migration runner
+├── config/           # DB, Redis, Cloudflare R2, and versioned migration runner
 ├── constant/         # Shared constants (roles, statuses, pagination, JWT TTLs)
 ├── container/        # Dependency injection wiring
 ├── controllers/      # HTTP handlers & central sentinel error mapping
@@ -45,7 +45,7 @@ backend-skripsi/
 ├── routes/           # Route registration
 ├── scheduler/        # Multi-replica-safe event reminder & status schedulers
 ├── service/          # Business logic, TF-IDF recommendation cache, bounded notification pool
-├── utils/            # Env loader (godotenv), JWT, Cloudinary validation/cleanup, NLP/TF-IDF
+├── utils/            # Env loader (godotenv), JWT, R2 upload validation/cleanup, NLP/TF-IDF
 ├── ws/               # Redis Pub/Sub WebSocket hub, handler, and single-use ticket store
 ├── test/             # Live-server E2E integration tests (requires localhost:8080)
 ├── docs/             # API & deployment documentation (`API.md`, `WEEK2_AUTH_SCALING.md`)
@@ -87,7 +87,11 @@ DB_SSLMODE=disable
 REDIS_URL=redis://localhost:6379/0
 
 JWT_SECRET=your_secret_key
-CLOUDINARY_URL=cloudinary://api_key:api_secret@cloud_name
+R2_ACCOUNT_ID=your_cloudflare_account_id
+R2_ACCESS_KEY_ID=your_r2_access_key_id
+R2_SECRET_ACCESS_KEY=your_r2_secret_access_key
+R2_BUCKET_NAME=alumni-platform
+R2_PUBLIC_URL=https://pub-xxxx.r2.dev
 
 # CORS — comma-separated origins (use explicit origins when credentials/cookies are enabled)
 CORS_ALLOWED_ORIGINS=http://localhost:5173
