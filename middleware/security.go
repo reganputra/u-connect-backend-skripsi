@@ -1,6 +1,7 @@
 package middleware
 
 import (
+	"errors"
 	"log/slog"
 	"os"
 	"strconv"
@@ -11,6 +12,7 @@ import (
 	"github.com/gofiber/fiber/v2"
 	"github.com/gofiber/fiber/v2/middleware/helmet"
 	"github.com/gofiber/fiber/v2/middleware/requestid"
+	"github.com/reganputra/skripsi-backend/metrics"
 )
 
 // InitStructuredLogger configures slog to emit JSON in production and readable
@@ -35,7 +37,8 @@ func RequestID() fiber.Handler {
 	})
 }
 
-// RequestLogger logs every HTTP request via slog with request_id correlation (L-1).
+// RequestLogger logs every HTTP request via slog with request_id correlation
+// and records Prometheus HTTP counter + latency histogram metrics (L-1).
 func RequestLogger(logger *slog.Logger) fiber.Handler {
 	if logger == nil {
 		logger = slog.Default()
@@ -43,15 +46,42 @@ func RequestLogger(logger *slog.Logger) fiber.Handler {
 	return func(c *fiber.Ctx) error {
 		start := time.Now()
 		err := c.Next()
+		elapsed := time.Since(start)
+
+		status := c.Response().StatusCode()
+		if err != nil {
+			var fe *fiber.Error
+			if errors.As(err, &fe) {
+				status = fe.Code
+			} else if status < 400 {
+				status = fiber.StatusInternalServerError
+			}
+		}
+
+		route := "unmatched"
+		if r := c.Route(); r != nil && r.Path != "" && status != fiber.StatusNotFound {
+			route = r.Path
+		}
+		metrics.RecordHTTPRequest(c.Method(), route, status, elapsed)
+
 		reqID, _ := c.Locals("requestid").(string)
-		logger.Info("http_request",
+		attrs := []any{
 			"request_id", reqID,
 			"method", c.Method(),
+			"route", route,
 			"path", c.Path(),
-			"status", c.Response().StatusCode(),
-			"latency_ms", time.Since(start).Milliseconds(),
+			"status", status,
+			"latency_ms", elapsed.Milliseconds(),
 			"ip", c.IP(),
-		)
+		}
+		switch {
+		case status >= 500:
+			logger.Error("http_request", attrs...)
+		case status >= 400:
+			logger.Warn("http_request", attrs...)
+		default:
+			logger.Info("http_request", attrs...)
+		}
 		return err
 	}
 }

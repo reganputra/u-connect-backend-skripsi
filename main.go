@@ -9,6 +9,7 @@ import (
 	"net"
 	"os"
 	"os/signal"
+	"runtime"
 	"strings"
 	"sync"
 	"syscall"
@@ -76,6 +77,28 @@ func main() {
 	metrics.RegisterGaugeFunc("ws_connected_clients", "Locally connected WebSocket clients on this replica.", func() int64 {
 		return int64(hub.ClientCount())
 	})
+	metrics.RegisterGaugeFunc("go_goroutines", "Number of active goroutines.", func() int64 {
+		return int64(runtime.NumGoroutine())
+	})
+	metrics.RegisterGaugeFunc("go_mem_alloc_bytes", "Current allocated heap bytes.", func() int64 {
+		var m runtime.MemStats
+		runtime.ReadMemStats(&m)
+		return int64(m.Alloc)
+	})
+	if sqlDB, err := db.DB(); err == nil {
+		metrics.RegisterGaugeFunc("db_pool_open_connections", "Open PostgreSQL connections in the pool.", func() int64 {
+			return int64(sqlDB.Stats().OpenConnections)
+		})
+		metrics.RegisterGaugeFunc("db_pool_in_use", "PostgreSQL connections currently in use.", func() int64 {
+			return int64(sqlDB.Stats().InUse)
+		})
+		metrics.RegisterGaugeFunc("db_pool_idle", "Idle PostgreSQL connections in the pool.", func() int64 {
+			return int64(sqlDB.Stats().Idle)
+		})
+		metrics.RegisterGaugeFunc("db_pool_wait_total", "Total number of DB pool connection waits.", func() int64 {
+			return sqlDB.Stats().WaitCount
+		})
+	}
 	go hub.Run()
 
 	// ── Build Dependencies via Container ──────────────────────────────────────
