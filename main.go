@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/signal"
 	"runtime"
+	"runtime/debug"
 	"strings"
 	"sync"
 	"syscall"
@@ -119,7 +120,7 @@ func main() {
 	app.Use(recover.New(recover.Config{
 		EnableStackTrace: true,
 		StackTraceHandler: func(c *fiber.Ctx, e interface{}) {
-			log.Printf("[PANIC] recovered: %v | %s %s", e, c.Method(), c.Path())
+			log.Printf("[PANIC] recovered: %v | %s %s\n%s", e, c.Method(), c.Path(), string(debug.Stack()))
 		},
 	}))
 
