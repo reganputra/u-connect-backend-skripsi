@@ -215,6 +215,9 @@ func RecordHTTPRequest(method, route string, status int, dur time.Duration) {
 	if route == "/metrics" {
 		return
 	}
+	// Clone strings so Fiber/fasthttp zero-allocation request buffers cannot mutate map keys.
+	method = strings.Clone(method)
+	route = strings.Clone(route)
 
 	ck := httpCounterKey{method: method, route: route, statusClass: statusClassOf(status)}
 	httpMetricsMu.RLock()
@@ -272,7 +275,11 @@ func writeHTTPMetrics(w io.Writer) error {
 		}
 		httpMetricsMu.RLock()
 		for _, k := range ckeys {
-			v := httpCounters[k].Load()
+			ctr := httpCounters[k]
+			if ctr == nil {
+				continue
+			}
+			v := ctr.Load()
 			if _, err := fmt.Fprintf(w, "http_requests_total{method=%q,route=%q,status_class=%q} %d\n",
 				escapeLabel(k.method), escapeLabel(k.route), k.statusClass, v); err != nil {
 				httpMetricsMu.RUnlock()
@@ -295,6 +302,9 @@ func writeHTTPMetrics(w io.Writer) error {
 		httpMetricsMu.RLock()
 		for _, k := range hkeys {
 			hs := httpHists[k]
+			if hs == nil {
+				continue
+			}
 			m, r := escapeLabel(k.method), escapeLabel(k.route)
 			for i, bound := range httpDurationBuckets {
 				if _, err := fmt.Fprintf(w, "http_request_duration_seconds_bucket{method=%q,route=%q,le=%q} %d\n",
