@@ -68,9 +68,9 @@ func ConnectDB() {
 	}
 
 	// ── Connection Pool Configuration ─────────────────────────────────────────
-	// Limit concurrent DB connections; tune against Postgres max_connections.
-	sqlDB.SetMaxOpenConns(25)                 // max simultaneous open connections
-	sqlDB.SetMaxIdleConns(5)                  // keep warm connections available for bursts
+	// Limit concurrent DB connections; tune against Postgres/PgBouncer max_connections.
+	sqlDB.SetMaxOpenConns(40)                 // max simultaneous open connections
+	sqlDB.SetMaxIdleConns(20)                 // keep warm connections available for bursts
 	sqlDB.SetConnMaxLifetime(5 * time.Minute) // recycle connections to avoid stale TCP
 	sqlDB.SetConnMaxIdleTime(1 * time.Hour)   // reap idle connections after inactivity
 

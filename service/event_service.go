@@ -2,6 +2,7 @@ package service
 
 import (
 	"errors"
+	"sync/atomic"
 	"time"
 
 	"github.com/reganputra/skripsi-backend/constant"
@@ -51,11 +52,14 @@ type EventService interface {
 
 // ─── Struct ───────────────────────────────────────────────────────────────────
 
+const eventStatusSyncInterval = time.Minute
+
 type eventService struct {
 	eventRepo  repository.EventRepository
 	agendaRepo repository.EventAgendaRepository
 	regRepo    repository.EventRegistrationRepository
 	userRepo   repository.UserRepository
+	lastSyncNs atomic.Int64
 }
 
 func hydrateEventUsers(event *models.Event) {
@@ -123,8 +127,19 @@ func (s *eventService) attachEventsRegistrationStats(events []models.Event) erro
 }
 
 func (s *eventService) syncPastEventStatuses() error {
-	_, err := s.eventRepo.AutoCompletePastEvents(time.Now())
-	return err
+	now := time.Now().UnixNano()
+	last := s.lastSyncNs.Load()
+	if last != 0 && now-last < int64(eventStatusSyncInterval) {
+		return nil
+	}
+	if !s.lastSyncNs.CompareAndSwap(last, now) {
+		return nil
+	}
+	if _, err := s.eventRepo.AutoCompletePastEvents(time.Now()); err != nil {
+		s.lastSyncNs.CompareAndSwap(now, last)
+		return err
+	}
+	return nil
 }
 
 func NewEventService(
